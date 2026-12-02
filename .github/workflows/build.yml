@@ -1,0 +1,953 @@
+name: Gerar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Criar arquivos do projeto
+        run: |
+          mkdir -p app/src/main/java/com/setazumbi/app
+          cat > settings.gradle.kts <<'EOF_SETA'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SetaZumbi"
+          include(":app")
+          EOF_SETA
+          cat > build.gradle.kts <<'EOF_SETA'
+          plugins {
+              id("com.android.application") version "8.2.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.22" apply false
+          }
+          EOF_SETA
+          cat > gradle.properties <<'EOF_SETA'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          kotlin.code.style=official
+          EOF_SETA
+          cat > app/build.gradle.kts <<'EOF_SETA'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.setazumbi.app"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.setazumbi.app"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF_SETA
+          cat > app/src/main/AndroidManifest.xml <<'EOF_SETA'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+              <application
+                  android:label="Seta Zumbi"
+                  android:icon="@android:drawable/sym_def_app_icon"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".SenderService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+
+                  <service
+                      android:name=".ReceiverService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF_SETA
+          cat > app/src/main/java/com/setazumbi/app/Util.kt <<'EOF_SETA'
+          package com.setazumbi.app
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.os.Build
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          object Net {
+              fun baseUrl(raw: String): String {
+                  var s = raw.trim().trimEnd('/')
+                  if (!s.startsWith("http")) s = "https://$s"
+                  return s
+              }
+
+              fun roomUrl(dbUrl: String, room: String): String {
+                  val safe = room.trim().replace(Regex("[^A-Za-z0-9_-]"), "_")
+                  return baseUrl(dbUrl) + "/salas/" + safe + ".json"
+              }
+
+              fun put(url: String, json: String): Boolean {
+                  return try {
+                      val c = URL(url).openConnection() as HttpURLConnection
+                      try {
+                          c.requestMethod = "PUT"
+                          c.connectTimeout = 4000
+                          c.readTimeout = 4000
+                          c.doOutput = true
+                          c.setRequestProperty("Content-Type", "application/json")
+                          c.outputStream.use { it.write(json.toByteArray()) }
+                          c.responseCode in 200..299
+                      } finally {
+                          c.disconnect()
+                      }
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+
+              fun get(url: String): String? {
+                  return try {
+                      val c = URL(url).openConnection() as HttpURLConnection
+                      try {
+                          c.requestMethod = "GET"
+                          c.connectTimeout = 4000
+                          c.readTimeout = 4000
+                          if (c.responseCode in 200..299) {
+                              c.inputStream.bufferedReader().use { it.readText() }
+                          } else {
+                              null
+                          }
+                      } finally {
+                          c.disconnect()
+                      }
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+          }
+
+          object Notif {
+              private const val CHANNEL = "seta_canal"
+              private const val ID = 1
+
+              private fun build(ctx: Context, text: String): Notification {
+                  val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  nm.createNotificationChannel(
+                      NotificationChannel(CHANNEL, "Seta Zumbi", NotificationManager.IMPORTANCE_LOW)
+                  )
+                  return Notification.Builder(ctx, CHANNEL)
+                      .setContentTitle("Seta Zumbi")
+                      .setContentText(text)
+                      .setSmallIcon(android.R.drawable.ic_menu_view)
+                      .setOngoing(true)
+                      .build()
+              }
+
+              fun startFg(s: Service, text: String, type: Int) {
+                  val n = build(s, text)
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      s.startForeground(ID, n, type)
+                  } else {
+                      s.startForeground(ID, n)
+                  }
+              }
+
+              fun update(ctx: Context, text: String) {
+                  val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  nm.notify(ID, build(ctx, text))
+              }
+          }
+          EOF_SETA
+          cat > app/src/main/java/com/setazumbi/app/ArrowDetector.kt <<'EOF_SETA'
+          package com.setazumbi.app
+
+          import java.nio.ByteBuffer
+          import kotlin.math.atan2
+          import kotlin.math.cos
+          import kotlin.math.sin
+
+          /** Posicoes em fracao da tela (0.0 a 1.0). angle em graus: 0 = direita, 90 = baixo. */
+          data class Arrow(val tipX: Float, val tipY: Float, val cx: Float, val cy: Float, val angle: Float)
+
+          object ArrowDetector {
+
+              // Quantidade minima de pixels (na imagem reduzida) para considerar que e uma seta.
+              const val MIN_PIXELS = 40
+
+              // Define o que e "azul claro". Se a seta nao for detectada, ajuste aqui.
+              private fun isLightBlue(r: Int, g: Int, b: Int): Boolean {
+                  return b >= 200 && g >= 160 && r <= 190 && (b - r) >= 50 && (g - r) >= 20
+              }
+
+              fun detect(buf: ByteBuffer, w: Int, h: Int, rowStride: Int, pixelStride: Int): Arrow? {
+                  val total = w * h
+                  val mask = BooleanArray(total)
+                  var any = 0
+                  for (y in 0 until h) {
+                      var idx = y * rowStride
+                      for (x in 0 until w) {
+                          val r = buf.get(idx).toInt() and 0xFF
+                          val g = buf.get(idx + 1).toInt() and 0xFF
+                          val b = buf.get(idx + 2).toInt() and 0xFF
+                          if (isLightBlue(r, g, b)) {
+                              mask[y * w + x] = true
+                              any++
+                          }
+                          idx += pixelStride
+                      }
+                  }
+                  if (any < MIN_PIXELS) return null
+
+                  // Acha o maior grupo conectado de pixels azul claro
+                  val visited = BooleanArray(total)
+                  val stack = IntArray(any)
+                  val comp = IntArray(any)
+                  var best: IntArray? = null
+                  var bestSize = 0
+                  for (start in 0 until total) {
+                      if (!mask[start] || visited[start]) continue
+                      var sp = 0
+                      var n = 0
+                      stack[sp++] = start
+                      visited[start] = true
+                      while (sp > 0) {
+                          val p = stack[--sp]
+                          comp[n++] = p
+                          val px = p % w
+                          val py = p / w
+                          for (dy in -1..1) {
+                              for (dx in -1..1) {
+                                  if (dx == 0 && dy == 0) continue
+                                  val nx = px + dx
+                                  val ny = py + dy
+                                  if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                                  val q = ny * w + nx
+                                  if (mask[q] && !visited[q]) {
+                                      visited[q] = true
+                                      stack[sp++] = q
+                                  }
+                              }
+                          }
+                      }
+                      if (n > bestSize) {
+                          bestSize = n
+                          best = comp.copyOf(n)
+                      }
+                  }
+                  val pts = best ?: return null
+                  if (bestSize < MIN_PIXELS) return null
+                  val n = pts.size
+
+                  // Centro da seta
+                  var sx = 0.0
+                  var sy = 0.0
+                  for (p in pts) {
+                      sx += (p % w).toDouble()
+                      sy += (p / w).toDouble()
+                  }
+                  val cx = sx / n
+                  val cy = sy / n
+
+                  // Eixo principal (direcao em que a seta e mais comprida)
+                  var sxx = 0.0
+                  var syy = 0.0
+                  var sxy = 0.0
+                  for (p in pts) {
+                      val dx = (p % w) - cx
+                      val dy = (p / w) - cy
+                      sxx += dx * dx
+                      syy += dy * dy
+                      sxy += dx * dy
+                  }
+                  val theta = 0.5 * atan2(2 * sxy, sxx - syy)
+                  val ux = cos(theta)
+                  val uy = sin(theta)
+
+                  // Projeta cada pixel no eixo
+                  val projs = DoubleArray(n)
+                  var minP = Double.MAX_VALUE
+                  var maxP = -Double.MAX_VALUE
+                  for (i in 0 until n) {
+                      val p = pts[i]
+                      val t = ((p % w) - cx) * ux + ((p / w) - cy) * uy
+                      projs[i] = t
+                      if (t < minP) minP = t
+                      if (t > maxP) maxP = t
+                  }
+                  val len = maxP - minP
+                  if (len < 3.0) return null
+
+                  // Perfil de largura ao longo do eixo: a ponta da seta fica do lado da parte mais larga (a cabeca)
+                  val bins = 12
+                  val count = IntArray(bins)
+                  for (t in projs) {
+                      var b = ((t - minP) / len * bins).toInt()
+                      if (b >= bins) b = bins - 1
+                      if (b < 0) b = 0
+                      count[b]++
+                  }
+                  var widest = 0
+                  for (i in 1 until bins) {
+                      if (count[i] > count[widest]) widest = i
+                  }
+                  val tipAtMax = widest >= bins / 2
+
+                  val tipT = if (tipAtMax) maxP else minP
+                  val tipX = cx + ux * tipT
+                  val tipY = cy + uy * tipT
+                  val dirX = if (tipAtMax) ux else -ux
+                  val dirY = if (tipAtMax) uy else -uy
+                  val angle = Math.toDegrees(atan2(dirY, dirX))
+
+                  return Arrow(
+                      (tipX / w).toFloat(),
+                      (tipY / h).toFloat(),
+                      (cx / w).toFloat(),
+                      (cy / h).toFloat(),
+                      angle.toFloat()
+                  )
+              }
+          }
+          EOF_SETA
+          cat > app/src/main/java/com/setazumbi/app/SenderService.kt <<'EOF_SETA'
+          package com.setazumbi.app
+
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.PixelFormat
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.Image
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.Handler
+          import android.os.HandlerThread
+          import android.os.IBinder
+          import android.os.SystemClock
+          import android.util.DisplayMetrics
+          import android.view.Display
+          import java.util.Locale
+          import java.util.concurrent.Executors
+          import kotlin.math.abs
+          import kotlin.math.max
+
+          class SenderService : Service() {
+
+              companion object {
+                  const val EXTRA_CODE = "code"
+                  const val EXTRA_DATA = "data"
+                  const val EXTRA_DB = "db"
+                  const val EXTRA_ROOM = "room"
+              }
+
+              private var projection: MediaProjection? = null
+              private var projectionCb: MediaProjection.Callback? = null
+              private var virtualDisplay: VirtualDisplay? = null
+              private var imageReader: ImageReader? = null
+              private var thread: HandlerThread? = null
+              private var handler: Handler? = null
+              private var url = ""
+              private val net = Executors.newSingleThreadExecutor()
+
+              private var started = false
+              private var capW = 0
+              private var capH = 0
+              private var lastProcess = 0L
+              private var present = 0
+              private var missing = 0
+              private var shown = false
+              private var lastX = -1f
+              private var lastY = -1f
+
+              private val displayListener = object : DisplayManager.DisplayListener {
+                  override fun onDisplayAdded(displayId: Int) {}
+                  override fun onDisplayRemoved(displayId: Int) {}
+                  override fun onDisplayChanged(displayId: Int) {
+                      if (displayId == Display.DEFAULT_DISPLAY) {
+                          try {
+                              setupCapture()
+                          } catch (e: Exception) {
+                          }
+                      }
+                  }
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              @Suppress("DEPRECATION")
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent == null) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  Notif.startFg(this, "Procurando a seta...", ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  if (started) return START_NOT_STICKY
+
+                  val data: Intent? = intent.getParcelableExtra(EXTRA_DATA)
+                  val code = intent.getIntExtra(EXTRA_CODE, 0)
+                  if (data == null) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  started = true
+                  url = Net.roomUrl(intent.getStringExtra(EXTRA_DB) ?: "", intent.getStringExtra(EXTRA_ROOM) ?: "")
+
+                  try {
+                      val t = HandlerThread("captura")
+                      t.start()
+                      thread = t
+                      val h = Handler(t.looper)
+                      handler = h
+
+                      val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                      val proj = mpm.getMediaProjection(code, data)
+                      projection = proj
+                      val cb = object : MediaProjection.Callback() {
+                          override fun onStop() {
+                              this@SenderService.stopSelf()
+                          }
+                      }
+                      projectionCb = cb
+                      proj.registerCallback(cb, h)
+
+                      val dmgr = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                      dmgr.registerDisplayListener(displayListener, h)
+                      setupCapture()
+                  } catch (e: Exception) {
+                      stopSelf()
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun realMetrics(): DisplayMetrics {
+                  val dm = DisplayMetrics()
+                  val dmgr = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                  dmgr.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(dm)
+                  return dm
+              }
+
+              @Synchronized
+              private fun setupCapture() {
+                  val proj = projection ?: return
+                  val dm = realMetrics()
+                  val scale = max(1f, max(dm.widthPixels, dm.heightPixels) / 640f)
+                  val w = max(16, (dm.widthPixels / scale).toInt())
+                  val h = max(16, (dm.heightPixels / scale).toInt())
+                  if (w == capW && h == capH && virtualDisplay != null) return
+                  capW = w
+                  capH = h
+
+                  val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+                  reader.setOnImageAvailableListener({ r -> onFrame(r) }, handler)
+                  val old = imageReader
+                  imageReader = reader
+
+                  val vd = virtualDisplay
+                  if (vd == null) {
+                      virtualDisplay = proj.createVirtualDisplay(
+                          "seta", w, h, dm.densityDpi,
+                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                          reader.surface, null, handler
+                      )
+                  } else {
+                      vd.resize(w, h, dm.densityDpi)
+                      vd.surface = reader.surface
+                  }
+                  try {
+                      old?.close()
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun onFrame(reader: ImageReader) {
+                  val image: Image? = try {
+                      reader.acquireLatestImage()
+                  } catch (e: Exception) {
+                      null
+                  }
+                  if (image == null) return
+                  try {
+                      val now = SystemClock.elapsedRealtime()
+                      if (now - lastProcess < 200) return
+                      lastProcess = now
+                      val plane = image.planes[0]
+                      val arrow = ArrowDetector.detect(
+                          plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride
+                      )
+                      handleResult(arrow)
+                  } catch (e: Exception) {
+                  } finally {
+                      image.close()
+                  }
+              }
+
+              private fun handleResult(a: Arrow?) {
+                  if (a != null) {
+                      missing = 0
+                      present++
+                      if (present >= 2) {
+                          val moved = !shown || abs(a.tipX - lastX) > 0.01f || abs(a.tipY - lastY) > 0.01f
+                          if (moved) {
+                              if (!shown) Notif.update(this, "Seta detectada!")
+                              shown = true
+                              lastX = a.tipX
+                              lastY = a.tipY
+                              push(arrowJson(a))
+                          }
+                      }
+                  } else {
+                      present = 0
+                      missing++
+                      if (shown && missing >= 3) {
+                          shown = false
+                          Notif.update(this, "Procurando a seta...")
+                          push(hiddenJson())
+                      }
+                  }
+              }
+
+              private fun push(json: String) {
+                  val u = url
+                  net.execute { Net.put(u, json) }
+              }
+
+              private fun f(v: Float): String = String.format(Locale.US, "%.4f", v)
+
+              private fun arrowJson(a: Arrow): String {
+                  return "{\"visivel\":true,\"x\":" + f(a.tipX) + ",\"y\":" + f(a.tipY) +
+                      ",\"cx\":" + f(a.cx) + ",\"cy\":" + f(a.cy) +
+                      ",\"angulo\":" + f(a.angle) + ",\"t\":" + System.currentTimeMillis() + "}"
+              }
+
+              private fun hiddenJson(): String {
+                  return "{\"visivel\":false,\"t\":" + System.currentTimeMillis() + "}"
+              }
+
+              override fun onDestroy() {
+                  try {
+                      val dmgr = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                      dmgr.unregisterDisplayListener(displayListener)
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      virtualDisplay?.release()
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      imageReader?.close()
+                  } catch (e: Exception) {
+                  }
+                  val cb = projectionCb
+                  if (cb != null) {
+                      try {
+                          projection?.unregisterCallback(cb)
+                      } catch (e: Exception) {
+                      }
+                  }
+                  try {
+                      projection?.stop()
+                  } catch (e: Exception) {
+                  }
+                  thread?.quitSafely()
+                  if (started) {
+                      val u = url
+                      val bye = hiddenJson()
+                      net.execute { Net.put(u, bye) }
+                  }
+                  net.shutdown()
+                  super.onDestroy()
+              }
+          }
+          EOF_SETA
+          cat > app/src/main/java/com/setazumbi/app/ReceiverService.kt <<'EOF_SETA'
+          package com.setazumbi.app
+
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.os.IBinder
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+          import org.json.JSONObject
+
+          class DotView(ctx: Context) : View(ctx) {
+              private val density = ctx.resources.displayMetrics.density
+              private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val ring = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              @Volatile private var visible = false
+              @Volatile private var fx = 0f
+              @Volatile private var fy = 0f
+
+              init {
+                  fill.color = Color.argb(210, 255, 23, 68)
+                  fill.style = Paint.Style.FILL
+                  ring.color = Color.WHITE
+                  ring.style = Paint.Style.STROKE
+                  ring.strokeWidth = 2f * density
+              }
+
+              fun update(show: Boolean, x: Float, y: Float) {
+                  visible = show
+                  fx = x
+                  fy = y
+                  postInvalidate()
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  if (!visible) return
+                  val r = 14f * density
+                  val x = fx * width
+                  val y = fy * height
+                  canvas.drawCircle(x, y, r, fill)
+                  canvas.drawCircle(x, y, r, ring)
+              }
+          }
+
+          class ReceiverService : Service() {
+
+              companion object {
+                  const val EXTRA_DB = "db"
+                  const val EXTRA_ROOM = "room"
+              }
+
+              private var wm: WindowManager? = null
+              private var overlay: DotView? = null
+              private var poller: Thread? = null
+              @Volatile private var active = false
+              private var url = ""
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent == null) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  Notif.startFg(this, "Mostrando a bolinha...", ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                  if (!Settings.canDrawOverlays(this)) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  url = Net.roomUrl(intent.getStringExtra(EXTRA_DB) ?: "", intent.getStringExtra(EXTRA_ROOM) ?: "")
+                  if (overlay == null) addOverlay()
+                  if (!active) startPolling()
+                  return START_NOT_STICKY
+              }
+
+              private fun addOverlay() {
+                  val w = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  wm = w
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.TOP or Gravity.START
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      lp.layoutInDisplayCutoutMode =
+                          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                  }
+                  val v = DotView(this)
+                  overlay = v
+                  w.addView(v, lp)
+              }
+
+              private fun startPolling() {
+                  active = true
+                  val u = url
+                  val t = Thread {
+                      var lastRaw = ""
+                      while (active) {
+                          val raw = Net.get(u)
+                          if (raw != null && raw != lastRaw) {
+                              lastRaw = raw
+                              applyState(raw)
+                          }
+                          try {
+                              Thread.sleep(250)
+                          } catch (e: InterruptedException) {
+                              break
+                          }
+                      }
+                  }
+                  poller = t
+                  t.start()
+              }
+
+              private fun applyState(raw: String) {
+                  try {
+                      if (raw.trim() == "null") {
+                          overlay?.update(false, 0f, 0f)
+                          return
+                      }
+                      val o = JSONObject(raw)
+                      val vis = o.optBoolean("visivel", false)
+                      overlay?.update(vis, o.optDouble("x", 0.0).toFloat(), o.optDouble("y", 0.0).toFloat())
+                  } catch (e: Exception) {
+                  }
+              }
+
+              override fun onDestroy() {
+                  active = false
+                  poller?.interrupt()
+                  val v = overlay
+                  if (v != null) {
+                      try {
+                          wm?.removeView(v)
+                      } catch (e: Exception) {
+                      }
+                  }
+                  overlay = null
+                  super.onDestroy()
+              }
+          }
+          EOF_SETA
+          cat > app/src/main/java/com/setazumbi/app/MainActivity.kt <<'EOF_SETA'
+          package com.setazumbi.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private val reqCapture = 100
+              private lateinit var dbEdit: EditText
+              private lateinit var roomEdit: EditText
+              private lateinit var status: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
+                  val d = resources.displayMetrics.density
+                  val pad = (16 * d).toInt()
+
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.setPadding(pad, pad * 2, pad, pad)
+
+                  fun label(t: String, size: Float): TextView {
+                      val tv = TextView(this)
+                      tv.text = t
+                      tv.textSize = size
+                      tv.setPadding(0, pad / 2, 0, pad / 4)
+                      return tv
+                  }
+
+                  fun button(t: String, onClick: () -> Unit): Button {
+                      val b = Button(this)
+                      b.text = t
+                      b.setOnClickListener { onClick() }
+                      return b
+                  }
+
+                  col.addView(label("Seta Zumbi", 26f))
+
+                  col.addView(label("Endereco do Firebase (Realtime Database):", 14f))
+                  dbEdit = EditText(this)
+                  dbEdit.hint = "https://SEU-PROJETO-default-rtdb.firebaseio.com"
+                  dbEdit.setSingleLine(true)
+                  dbEdit.setText(prefs.getString("db", ""))
+                  col.addView(dbEdit)
+
+                  col.addView(label("Codigo da sala (igual nos dois celulares):", 14f))
+                  roomEdit = EditText(this)
+                  roomEdit.hint = "ex: zumbi1"
+                  roomEdit.setSingleLine(true)
+                  roomEdit.setText(prefs.getString("room", ""))
+                  col.addView(roomEdit)
+
+                  col.addView(button("TESTAR CONEXAO") { testConnection() })
+                  col.addView(button("SOU O EMISSOR (celular 1)") { startSender() })
+                  col.addView(button("SOU O RECEPTOR (celular 2)") { startReceiver() })
+                  col.addView(button("PARAR") { stopAll() })
+
+                  status = label("Pronto.", 16f)
+                  col.addView(status)
+
+                  val scroll = ScrollView(this)
+                  scroll.addView(col)
+                  setContentView(scroll)
+
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                  }
+              }
+
+              private fun saveCfg(): Boolean {
+                  val db = dbEdit.text.toString().trim()
+                  val room = roomEdit.text.toString().trim()
+                  if (db.isEmpty() || room.isEmpty()) {
+                      status.text = "Preencha o endereco do Firebase e o codigo da sala."
+                      return false
+                  }
+                  getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                      .putString("db", db)
+                      .putString("room", room)
+                      .apply()
+                  return true
+              }
+
+              private fun testConnection() {
+                  if (!saveCfg()) return
+                  status.text = "Testando..."
+                  val base = Net.baseUrl(dbEdit.text.toString())
+                  Thread {
+                      val ok = Net.put("$base/teste.json", "{\"ok\":true}")
+                      runOnUiThread {
+                          status.text = if (ok) {
+                              "Conexao OK."
+                          } else {
+                              "FALHOU. Confira o endereco e as regras do Firebase."
+                          }
+                      }
+                  }.start()
+              }
+
+              private fun startSender() {
+                  if (!saveCfg()) return
+                  val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
+              }
+
+              @Suppress("DEPRECATION")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode != reqCapture) return
+                  if (resultCode == RESULT_OK && data != null) {
+                      val i = Intent(this, SenderService::class.java)
+                      i.putExtra(SenderService.EXTRA_CODE, resultCode)
+                      i.putExtra(SenderService.EXTRA_DATA, data)
+                      i.putExtra(SenderService.EXTRA_DB, dbEdit.text.toString())
+                      i.putExtra(SenderService.EXTRA_ROOM, roomEdit.text.toString())
+                      startForegroundService(i)
+                      status.text = "Emissor ligado. Abra o jogo! (veja a notificacao)"
+                  } else {
+                      status.text = "Captura de tela nao autorizada."
+                  }
+              }
+
+              private fun startReceiver() {
+                  if (!saveCfg()) return
+                  if (!Settings.canDrawOverlays(this)) {
+                      status.text = "Libere 'Exibir sobre outros apps' para este app, volte e toque de novo."
+                      startActivity(
+                          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                      )
+                      return
+                  }
+                  val i = Intent(this, ReceiverService::class.java)
+                  i.putExtra(ReceiverService.EXTRA_DB, dbEdit.text.toString())
+                  i.putExtra(ReceiverService.EXTRA_ROOM, roomEdit.text.toString())
+                  startForegroundService(i)
+                  status.text = "Receptor ligado. Abra o jogo!"
+              }
+
+              private fun stopAll() {
+                  stopService(Intent(this, SenderService::class.java))
+                  stopService(Intent(this, ReceiverService::class.java))
+                  status.text = "Parado."
+              }
+          }
+          EOF_SETA
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.5
+
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+
+      - name: Publicar APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: APK ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
