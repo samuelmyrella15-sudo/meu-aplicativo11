@@ -1,0 +1,85 @@
+GUIA DOS ARQUIVOS - app SetaZumbi
+
+Os nomes tem '__' no lugar de '/'. Exemplo: app__src__main__java__com__setazumbi__app__Chess.kt
+fica em app/src/main/java/com/setazumbi/app/Chess.kt. O build.yml faz essa troca sozinho.
+
+COMO PEDIR UMA MUDANCA PARA UMA IA:
+1. Diga o que quer (ex.: 'mudar o fundo do jogo') e mande este guia.
+2. A IA diz qual arquivo mexer. Mande so esse arquivo.
+3. Peca: 'Me devolva o arquivo inteiro ja corrigido e explique o que mudou.'
+4. Suba o arquivo no GitHub com o MESMO nome (substitui o antigo).
+
+== FUNDO / VISUAL (o mais pedido) ==
+MainActivity.kt (fundo do menu), FloorView.kt (piso de xadrez do fundo),
+GameActivity.kt (tabuleiro e pecas do jogo), Gold.kt e Ui.kt (cores e botoes).
+
+== ARQUIVOS DE CODIGO (.kt) ==
+
+app__src__main__java__com__setazumbi__app__MainActivity.kt
+    Menu principal (os botoes da tela inicial) e o fundo do menu
+app__src__main__java__com__setazumbi__app__FloorView.kt
+    O PISO/FUNDO de xadrez em perspectiva que aparece no fim da tela (so desenho, sem imagem)
+app__src__main__java__com__setazumbi__app__GameActivity.kt
+    Tela do jogo: o tabuleiro (BoardView), as pecas, os estilos de tabuleiro/pecas (BoardStyle) e os botoes. E o maior arquivo
+app__src__main__java__com__setazumbi__app__Games.kt
+    Lista de partidas salvas (GamesActivity) e tela de rever/analisar uma partida (ReviewActivity)
+app__src__main__java__com__setazumbi__app__Train.kt
+    Tela do treino de aberturas (voce joga e o app avisa quando sai da teoria)
+app__src__main__java__com__setazumbi__app__TrainPick.kt
+    Telas para escolher Brancas/Pretas e a abertura do treino
+app__src__main__java__com__setazumbi__app__SettingsActivity.kt
+    Tela de Configuracoes (aparencia das pecas e do tabuleiro)
+app__src__main__java__com__setazumbi__app__ToolsActivity.kt
+    Tela de Ferramentas
+app__src__main__java__com__setazumbi__app__Gold.kt
+    Visual preto e dourado: cores, cartoes e botoes das telas novas
+app__src__main__java__com__setazumbi__app__Ui.kt
+    Visual compartilhado de Configuracoes e Ferramentas (botoes grandes, titulo, botao Voltar)
+app__src__main__java__com__setazumbi__app__Sounds.kt
+    Sons do jogo (lance, captura etc.)
+app__src__main__java__com__setazumbi__app__Util.kt
+    Notificacao do app (pequeno arquivo de apoio)
+app__src__main__java__com__setazumbi__app__Chess.kt
+    Regras do xadrez (lances legais, roque, en passant, xeque-mate)
+app__src__main__java__com__setazumbi__app__OpeningBook.kt
+    Livro de aberturas (Francesa, Italiana) usado na seta e no treino
+app__src__main__java__com__setazumbi__app__StockfishEngine.kt
+    Conversa com o Stockfish (o motor que calcula os melhores lances)
+app__src__main__java__com__setazumbi__app__SenderService.kt
+    Servico que le a tela, acha o tabuleiro e manda o Stockfish pensar (tempos de analise ficam aqui)
+app__src__main__java__com__setazumbi__app__PanelOverlay.kt
+    Janelinha flutuante por cima do jogo (painel com a seta e a bolinha do cavalo)
+app__src__main__java__com__setazumbi__app__ArrowOverlay.kt
+    Desenha a seta por cima do tabuleiro de outro app
+app__src__main__java__com__setazumbi__app__ArrowDetector.kt
+    Acha o tabuleiro e as setas na imagem da tela (cores dos temas de tabuleiro)
+app__src__main__java__com__setazumbi__app__PieceRecognizer.kt
+    Reconhece cada tipo de peca pela silhueta
+app__src__main__java__com__setazumbi__app__MoveTracker.kt
+    Acompanha os lances e a posicao a partir do que foi visto na tela
+
+== CONFIGURACAO DO PROJETO ==
+
+settings.gradle.kts
+    Nome do projeto e de onde baixar as bibliotecas (fica na raiz, sem __)
+build.gradle.kts
+    Versoes dos plugins do Android e do Kotlin (fica na raiz, sem __)
+gradle.properties
+    Opcoes do Gradle (fica na raiz, sem __)
+app__build.gradle.kts
+    Configuracao do app: versao, bibliotecas
+app__src__main__AndroidManifest.xml
+    Cadastro do app: permissoes e lista de telas/servicos (se criar uma tela nova, ela entra aqui)
+
+== ICONES (.xml em res/drawable) ==
+
+Cada arquivo app__src__main__res__drawable__ic_NOME.xml e um icone desenhado em codigo. Para trocar um icone, mande o arquivo e peca a mudanca.
+ic_painel, ic_abertura, ic_livro, ic_config, ic_ferramentas, ic_voltar, ic_jogar: icones do menu e das telas
+ic_m_*: icones do menu principal (jogar, treino, historico, analise, config, painel)
+ic_b_*: botoes do jogo (abandonar, desfazer, dica, nova, opcoes, voltar)
+ic_g_*: icones dourados (coroas, espadas, estrela, recarregar, menu, mais, busca)
+ic_chevron: setinha dos botoes grandes
+
+== PASTAS QUE JA ESTAO NO SEU GITHUB (nao mexer) ==
+
+app/src/main/res/drawable-nodpi e mipmap-*: imagens e icone do app (ja subidas antes)
