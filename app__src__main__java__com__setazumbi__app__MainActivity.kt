@@ -46,6 +46,8 @@ class MainActivity : Activity() {
         edgeToEdge()
         val d = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
+        // Quanto o logo e os botoes descem (so desce; o espaco entre eles nao muda). Mude aqui se quiser mais ou menos.
+        val descer = dp(44)
 
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
@@ -65,7 +67,7 @@ class MainActivity : Activity() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
-        col.setPadding(dp(24), dp(48), dp(24), dp(32))
+        col.setPadding(dp(24), dp(48) + descer, dp(24), dp(12))
 
         val logo = ImageView(this)
         logo.adjustViewBounds = true
@@ -104,7 +106,7 @@ class MainActivity : Activity() {
         // Como o fundo passa por baixo das barras, o conteudo desce a altura da barra de cima
         @Suppress("DEPRECATION")
         root.setOnApplyWindowInsetsListener { _, ins ->
-            col.setPadding(dp(24), ins.systemWindowInsetTop + dp(60), dp(24), ins.systemWindowInsetBottom + dp(32))
+            col.setPadding(dp(24), ins.systemWindowInsetTop + dp(60) + descer, dp(24), ins.systemWindowInsetBottom + dp(12))
             ins
         }
         root.requestApplyInsets()

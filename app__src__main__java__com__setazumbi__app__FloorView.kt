@@ -7,7 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
 
-// Piso de xadrez em perspectiva: continua o fundo ate o fim da tela (so desenho, sem imagem)
+// Piso de xadrez em perspectiva: vai ate a borda de baixo da tela (so desenho, sem imagem)
 class FloorView(ctx: Context) : View(ctx) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -20,13 +20,14 @@ class FloorView(ctx: Context) : View(ctx) {
 
         val horizon = 0.24f * h        // linha de fuga do piso
         val rowTop = 0.30f * h         // daqui para baixo o piso comeca a aparecer
-        val fadeEnd = 0.96f * h        // perto do fim da tela volta a escurecer
         val depthScale = 360f * (h / 1612f)
         val sideScale = 0.20f * w
         val vx = w / 2f
 
-        var r = 0
-        var zn = 0.30f
+        // Comeca mais perto (0.20) para as primeiras fileiras passarem da borda de baixo e cobrirem a tela toda.
+        // r comeca em 1 para manter a mesma cor das fileiras que ja existiam.
+        var r = 1
+        var zn = 0.20f
         while (zn < 14f) {
             val zf = zn + 0.1f
             val yn = horizon + depthScale / zn   // borda perto (mais embaixo)
@@ -35,10 +36,9 @@ class FloorView(ctx: Context) : View(ctx) {
             if (yf <= h) {
                 val ym = (yn + yf) / 2f
                 val t = ((ym - rowTop) / (h - rowTop)).coerceIn(0f, 1f)
-                val gray = (6f + 38f * Math.pow((1f - t).toDouble(), 1.2).toFloat()).toInt()
+                val gray = (22f + 24f * Math.pow((1f - t).toDouble(), 1.2).toFloat()).toInt()
                 val aIn = ((ym - rowTop) / (0.10f * h)).coerceIn(0f, 1f)
-                val aOut = ((fadeEnd - ym) / (0.32f * h)).coerceIn(0f, 1f)
-                val alpha = (255f * aIn * aOut).toInt()
+                val alpha = (255f * aIn).toInt()
                 if (alpha > 0) {
                     paint.color = Color.argb(alpha, gray, gray, gray)
                     for (ci in -16 until 16) {

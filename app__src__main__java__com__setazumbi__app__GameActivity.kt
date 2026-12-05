@@ -904,18 +904,11 @@ class GameActivity : Activity() {
             val match = ViewGroup.LayoutParams.MATCH_PARENT
             val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
-            // Tela cheia: fundo com as pecas, sombra e o conteudo numa rolagem (cabe em telas menores)
+            // Tela cheia: fundo escuro do jogo e o conteudo numa rolagem (cabe em telas menores)
             val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
             d.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val root = FrameLayout(this)
-            root.setBackgroundColor(Color.BLACK)
-            val bg = ImageView(this)
-            bg.scaleType = ImageView.ScaleType.CENTER_CROP
-            bg.setImageResource(R.drawable.zerach_fundo)
-            root.addView(bg, FrameLayout.LayoutParams(match, match))
-            val shade = View(this)
-            shade.setBackgroundColor(Color.parseColor("#99000000"))
-            root.addView(shade, FrameLayout.LayoutParams(match, match))
+            root.setBackgroundColor(ZUi.gameBg)
             val scroll = android.widget.ScrollView(this)
             scroll.isFillViewport = true
             root.addView(scroll, FrameLayout.LayoutParams(match, match))
@@ -1117,11 +1110,11 @@ class GameActivity : Activity() {
             }
 
             val w = d.window
-            w?.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            w?.setBackgroundDrawable(ColorDrawable(ZUi.gameBg))
             w?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            w?.statusBarColor = Color.BLACK
-            w?.navigationBarColor = Color.BLACK
+            w?.statusBarColor = ZUi.gameBg
+            w?.navigationBarColor = ZUi.gameBg
             d.setCanceledOnTouchOutside(false)
             // Na primeira vez, fechar com o botao voltar do celular comeca a partida com o que estava salvo
             d.setOnCancelListener { if (initial) newGame() }
@@ -1558,19 +1551,11 @@ class GameActivity : Activity() {
             val gray = Color.parseColor("#B0B0B0")
             val cream = Color.parseColor("#E9D9A6")
 
-            // Tela cheia: fundo com as pecas e o piso, cartao no meio
+            // Tela cheia: fundo escuro do jogo, cartao no meio
             val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
             d.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val root = FrameLayout(this)
-            root.setBackgroundColor(Color.BLACK)
-            val bgImg = ImageView(this)
-            bgImg.scaleType = ImageView.ScaleType.CENTER_CROP
-            bgImg.setImageResource(R.drawable.zerach_fundo)
-            root.addView(bgImg, FrameLayout.LayoutParams(match, match))
-            val shade = View(this)
-            shade.setBackgroundColor(Color.parseColor("#80000000"))
-            root.addView(shade, FrameLayout.LayoutParams(match, match))
-            root.addView(FloorView(this), FrameLayout.LayoutParams(match, match))
+            root.setBackgroundColor(ZUi.gameBg)
             val scroll = android.widget.ScrollView(this)
             scroll.isFillViewport = true
             val scrollLp = FrameLayout.LayoutParams(match, match)
@@ -1798,11 +1783,11 @@ class GameActivity : Activity() {
                 }
             }
             val w = d.window
-            w?.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            w?.setBackgroundDrawable(ColorDrawable(ZUi.gameBg))
             w?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            w?.statusBarColor = Color.BLACK
-            w?.navigationBarColor = Color.BLACK
+            w?.statusBarColor = ZUi.gameBg
+            w?.navigationBarColor = ZUi.gameBg
             d.setCanceledOnTouchOutside(false)
             endDlg = d
             refresh()

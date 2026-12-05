@@ -102,17 +102,9 @@ class TrainActivity : Activity() {
         prefs = getSharedPreferences("cfg", MODE_PRIVATE)
         showArrow = prefs.getBoolean("treino_seta", true)
 
-        // Fundo do menu: imagem, sombra e piso de xadrez; conteudo numa rolagem
+        // Fundo escuro do jogo; conteudo numa rolagem
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.BLACK)
-        val bg = ImageView(this)
-        bg.scaleType = ImageView.ScaleType.CENTER_CROP
-        bg.setImageResource(R.drawable.zerach_fundo)
-        root.addView(bg, FrameLayout.LayoutParams(match, match))
-        val shade = View(this)
-        shade.setBackgroundColor(Color.parseColor("#80000000"))
-        root.addView(shade, FrameLayout.LayoutParams(match, match))
-        root.addView(FloorView(this), FrameLayout.LayoutParams(match, match))
+        root.setBackgroundColor(ZUi.gameBg)
 
         col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL

@@ -17,6 +17,8 @@ import android.widget.TextView
 
 // Visual preto e dourado compartilhado pelas telas de Configuracoes e Ferramentas
 object ZUi {
+    // Fundo escuro do jogo (o mesmo do tabuleiro). Telas fora do menu inicial usam este fundo.
+    val gameBg = Color.parseColor("#121212")
     val goldText = Color.parseColor("#C8A951")
     val goldBorder = Color.parseColor("#9C7C2A")
     val btnFill = Color.parseColor("#E6101010")
@@ -132,17 +134,17 @@ object ZUi {
         return tv
     }
 
-    // Monta a tela (fundo, sombra, botao Voltar e titulo) e devolve a coluna para colocar o conteudo
+    // Monta a tela (fundo escuro do jogo, botao Voltar e titulo) e devolve a coluna para colocar o conteudo
+    @Suppress("DEPRECATION")
     fun screen(a: Activity, title: String): LinearLayout {
+        // Barras do sistema escuras, iguais ao fundo
+        a.window.statusBarColor = gameBg
+        a.window.navigationBarColor = gameBg
+        a.window.decorView.systemUiVisibility = a.window.decorView.systemUiVisibility and
+            (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+
         val root = FrameLayout(a)
-        root.setBackgroundColor(Color.BLACK)
-        val bg = ImageView(a)
-        bg.scaleType = ImageView.ScaleType.CENTER_CROP
-        bg.setImageResource(R.drawable.zerach_fundo)
-        root.addView(bg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val shade = View(a)
-        shade.setBackgroundColor(Color.parseColor("#B3000000"))
-        root.addView(shade, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.setBackgroundColor(gameBg)
 
         val col = LinearLayout(a)
         col.orientation = LinearLayout.VERTICAL
