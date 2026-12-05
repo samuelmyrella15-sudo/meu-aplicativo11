@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -17,6 +18,7 @@ import android.animation.ValueAnimator
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -539,6 +541,257 @@ class BoardView(ctx: Context) : View(ctx) {
 
 internal class BarBtn(val box: LinearLayout, val icon: ImageView, val label: TextView)
 
+// ================= Etapa 3: categorias dos lances =================
+
+// As 10 categorias, da melhor para a pior (a ordem aqui e a ordem de qualidade)
+enum class CategoriaLance(val nome: String, val cor: Int) {
+    BRILHANTE("Brilhante", 0xFF2EC4B6.toInt()),
+    GENIAL("Genial", 0xFF5B93C7.toInt()),
+    MELHOR("Melhor", 0xFF8DBF45.toInt()),
+    OTIMO("Ótimo", 0xFFA9CF6B.toInt()),
+    BOM("Bom", 0xFF93AE8A.toInt()),
+    LIVRO("Livro", 0xFFB8925F.toInt()),
+    IMPRECISAO("Imprecisão", 0xFFE9C44A.toInt()),
+    ERRO("Erro", 0xFFEC9138.toInt()),
+    CHANCE_PERDIDA("Chance Perdida", 0xFFEE7566.toInt()),
+    ERRO_GRAVE("Erro grave", 0xFFD93636.toInt())
+}
+
+object AvaliacaoLances {
+    // ---------- CORTES: ajuste aqui. "Perda" = vantagem perdida em centipeoes (100 = um peao) ----------
+    const val MELHOR_ATE = 10          // perda ate aqui = Melhor
+    const val BOM_DE = 35              // abaixo disso = Otimo; daqui ate a imprecisao = Bom
+    const val IMPRECISAO_DE = 70
+    const val ERRO_DE = 150
+    const val ERRO_GRAVE_DE = 300
+    const val GENIAL_FOLGA = 150       // Genial: o 2o melhor lance era pelo menos isto pior
+    const val BRILHANTE_MATERIAL = 200 // Brilhante: material entregue (liquido)
+    const val BRILHANTE_NOTA_MAX = 500 // Brilhante: nao vale se a partida ja estava muito ganha
+    const val CHANCE_ADVERSARIO = 150  // Chance Perdida: o adversario tinha perdido pelo menos isto no lance anterior
+    const val CHANCE_PERDA = 150       // ...e voce perdeu pelo menos isto
+    const val CHANCE_NOTA_MIN = -100   // ...sem ficar pior do que isto (se ficou, e Erro ou Erro grave)
+    const val JOGOU_BEM_MEDIA = 60     // perda media ate aqui = o resumo mostra as boas; acima, so as ruins
+    const val TETO_MEDIA = 500         // um lance sozinho conta no maximo isto na media
+
+    private fun chave(p: ChessPos, uci: String): String = Chess.toFen(p).split(" ").take(3).joinToString(" ") + "|" + uci
+
+    // Posicao + lance de todas as linhas do OpeningBook.kt (abertura e treino)
+    private fun montarLivro(): HashSet<String> {
+        val out = HashSet<String>()
+        val buf = IntArray(256)
+        for (lado in arrayOf("B", "P")) {
+            for (abertura in OpeningBook.trainOpenings(lado)) {
+                for (linha in OpeningBook.trainLines(lado, abertura)) {
+                    var p = BoardStyle.startPosition()
+                    for (uci in linha[1].split(" ")) {
+                        val n = Chess.legal(p, buf)
+                        var m = 0
+                        for (k in 0 until n) if (GameStore.uciOf(buf[k]) == uci) m = buf[k]
+                        if (m == 0) break
+                        out.add(chave(p, uci))
+                        p = Chess.make(p, m)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun material(p: ChessPos, lado: Int): Int {
+        var s = 0
+        for (v in p.b) {
+            if (v == 0) continue
+            val valor = when (abs(v)) {
+                Chess.P -> 100
+                Chess.N -> 300
+                Chess.B -> 300
+                Chess.R -> 500
+                Chess.Q -> 900
+                else -> 0
+            }
+            s += if (v * lado > 0) valor else -valor
+        }
+        return s
+    }
+
+    // Regra simples (pode errar): o adversario captura uma peca sua em seguida, voce fica com menos material e sem perder a vantagem
+    private fun brilhante(i: Int, moves: List<Int>, positions: List<ChessPos>, a: GameStore.Analysis): Boolean {
+        if (i + 1 >= moves.size || a.score.size <= i + 1) return false
+        val antes = a.score[i]
+        if (antes < 0 || antes >= BRILHANTE_NOTA_MAX || -a.score[i + 1] < 0) return false
+        val capturada = abs(positions[i + 1].b[Chess.mTo(moves[i + 1])])
+        if (capturada != Chess.N && capturada != Chess.B && capturada != Chess.R && capturada != Chess.Q) return false
+        val lado = positions[i].side
+        // olha um lance depois da resposta, para uma troca normal nao contar como sacrificio
+        val fim = minOf(i + 3, moves.size)
+        return material(positions[i], lado) - material(positions[fim], lado) >= BRILHANTE_MATERIAL
+    }
+
+    // Unico lance muito bom da posicao (recaptura obvia nao conta)
+    private fun genial(i: Int, moves: List<Int>, positions: List<ChessPos>, a: GameStore.Analysis): Boolean {
+        if (a.second.size <= i || a.score2.size <= i || a.score.size <= i || a.second[i].isEmpty()) return false
+        if (i > 0) {
+            val casa = Chess.mTo(moves[i - 1])
+            if (positions[i - 1].b[casa] != 0 && Chess.mTo(moves[i]) == casa) return false
+        }
+        return a.score[i] - a.score2[i] >= GENIAL_FOLGA
+    }
+
+    private fun classificar(i: Int, livro: Boolean, moves: List<Int>, positions: List<ChessPos>, a: GameStore.Analysis): CategoriaLance {
+        if (livro) return CategoriaLance.LIVRO
+        val perda = a.loss[i]
+        if (perda <= MELHOR_ATE) {
+            val ehMelhor = GameStore.uciOf(moves[i]) == a.best[i]
+            if (brilhante(i, moves, positions, a)) return CategoriaLance.BRILHANTE
+            if (ehMelhor && genial(i, moves, positions, a)) return CategoriaLance.GENIAL
+            return CategoriaLance.MELHOR
+        }
+        if (perda >= CHANCE_PERDA && i > 0 && a.loss[i - 1] >= CHANCE_ADVERSARIO &&
+            a.score.size > i + 1 && -a.score[i + 1] >= CHANCE_NOTA_MIN) return CategoriaLance.CHANCE_PERDIDA
+        return when {
+            perda >= ERRO_GRAVE_DE -> CategoriaLance.ERRO_GRAVE
+            perda >= ERRO_DE -> CategoriaLance.ERRO
+            perda >= IMPRECISAO_DE -> CategoriaLance.IMPRECISAO
+            perda >= BOM_DE -> CategoriaLance.BOM
+            else -> CategoriaLance.OTIMO
+        }
+    }
+
+    // Categoria de cada lance da partida (dos dois lados)
+    fun categorias(moves: List<Int>, positions: List<ChessPos>, a: GameStore.Analysis): List<CategoriaLance> {
+        val livro = montarLivro()
+        var noLivro = true
+        val out = ArrayList<CategoriaLance>()
+        for (i in moves.indices) {
+            // depois do primeiro lance fora do livro, nada mais conta como Livro
+            noLivro = noLivro && livro.contains(chave(positions[i], GameStore.uciOf(moves[i])))
+            out.add(classificar(i, noLivro, moves, positions, a))
+        }
+        return out
+    }
+
+    // As ate 3 categorias mais marcantes de um lado, com a contagem
+    fun destaques(brancas: Boolean, cats: List<CategoriaLance>, perdas: List<Int>): List<Pair<CategoriaLance, Int>> {
+        val meus = cats.indices.filter { (it % 2 == 0) == brancas }
+        val fora = meus.filter { cats[it] != CategoriaLance.LIVRO }
+        var soma = 0
+        for (i in fora) soma += minOf(perdas[i], TETO_MEDIA)
+        val bem = fora.isEmpty() || soma <= JOGOU_BEM_MEDIA * fora.size
+        val boas = listOf(
+            CategoriaLance.BRILHANTE, CategoriaLance.GENIAL, CategoriaLance.MELHOR,
+            CategoriaLance.OTIMO, CategoriaLance.BOM, CategoriaLance.LIVRO
+        )
+        val ruins = listOf(CategoriaLance.ERRO_GRAVE, CategoriaLance.CHANCE_PERDIDA, CategoriaLance.ERRO, CategoriaLance.IMPRECISAO)
+        fun contar(grupo: List<CategoriaLance>): List<Pair<CategoriaLance, Int>> =
+            grupo.map { c -> Pair(c, meus.count { cats[it] == c }) }.filter { it.second > 0 }.take(3)
+        val primeiro = contar(if (bem) boas else ruins)
+        return if (primeiro.isNotEmpty()) primeiro else contar(if (bem) ruins else boas)
+    }
+}
+
+// Simbolo de uma categoria, desenhado no codigo: medalhao escuro, anel e sinal na cor da categoria
+class SeloLance(ctx: Context, private val cat: CategoriaLance) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+
+    init {
+        contentDescription = cat.nome
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width, height).toFloat()
+        val cx = width / 2f
+        val cy = height / 2f
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFF151515.toInt()
+        canvas.drawCircle(cx, cy, s * 0.47f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = s * 0.08f
+        paint.color = cat.cor
+        canvas.drawCircle(cx, cy, s * 0.45f, paint)
+        paint.style = Paint.Style.FILL
+        canvas.save()
+        canvas.translate(cx - s / 2f, cy - s / 2f)
+        canvas.scale(s, s) // daqui em diante o selo mede 1 x 1
+        path.reset()
+        when (cat) {
+            CategoriaLance.MELHOR -> {
+                for (k in 0 until 10) {
+                    val ang = Math.PI * k / 5 - Math.PI / 2
+                    val r = if (k % 2 == 0) 0.29 else 0.125
+                    val x = (0.5 + r * Math.cos(ang)).toFloat()
+                    val y = (0.515 + r * Math.sin(ang)).toFloat()
+                    if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+                canvas.drawPath(path, paint)
+            }
+            CategoriaLance.OTIMO -> {
+                canvas.drawRect(0.27f, 0.47f, 0.37f, 0.71f, paint)
+                path.moveTo(0.41f, 0.47f)
+                path.lineTo(0.49f, 0.39f)
+                path.lineTo(0.51f, 0.27f)
+                path.quadTo(0.61f, 0.26f, 0.59f, 0.37f)
+                path.lineTo(0.57f, 0.45f)
+                path.lineTo(0.70f, 0.45f)
+                path.quadTo(0.76f, 0.47f, 0.73f, 0.55f)
+                path.lineTo(0.68f, 0.68f)
+                path.quadTo(0.67f, 0.71f, 0.62f, 0.71f)
+                path.lineTo(0.41f, 0.71f)
+                path.close()
+                canvas.drawPath(path, paint)
+            }
+            CategoriaLance.LIVRO -> {
+                path.moveTo(0.485f, 0.37f)
+                path.quadTo(0.39f, 0.29f, 0.26f, 0.33f)
+                path.lineTo(0.26f, 0.66f)
+                path.quadTo(0.39f, 0.62f, 0.485f, 0.70f)
+                path.close()
+                path.moveTo(0.515f, 0.37f)
+                path.quadTo(0.61f, 0.29f, 0.74f, 0.33f)
+                path.lineTo(0.74f, 0.66f)
+                path.quadTo(0.61f, 0.62f, 0.515f, 0.70f)
+                path.close()
+                canvas.drawPath(path, paint)
+            }
+            CategoriaLance.BOM, CategoriaLance.CHANCE_PERDIDA -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.11f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                if (cat == CategoriaLance.BOM) {
+                    path.moveTo(0.30f, 0.52f)
+                    path.lineTo(0.44f, 0.65f)
+                    path.lineTo(0.70f, 0.37f)
+                } else {
+                    path.moveTo(0.35f, 0.35f)
+                    path.lineTo(0.65f, 0.65f)
+                    path.moveTo(0.65f, 0.35f)
+                    path.lineTo(0.35f, 0.65f)
+                }
+                canvas.drawPath(path, paint)
+            }
+            else -> {}
+        }
+        canvas.restore()
+        val sinal = when (cat) {
+            CategoriaLance.BRILHANTE -> "!!"
+            CategoriaLance.GENIAL -> "!"
+            CategoriaLance.IMPRECISAO -> "?!"
+            CategoriaLance.ERRO -> "?"
+            CategoriaLance.ERRO_GRAVE -> "??"
+            else -> ""
+        }
+        if (sinal.isNotEmpty()) {
+            paint.style = Paint.Style.FILL
+            paint.typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = s * (if (sinal.length > 1) 0.48f else 0.58f)
+            canvas.drawText(sinal, cx, cy - (paint.ascent() + paint.descent()) / 2f, paint)
+        }
+    }
+}
+
 class GameActivity : Activity() {
 
     private lateinit var board: BoardView
@@ -574,9 +827,7 @@ class GameActivity : Activity() {
     private var endState = 0
     private var endGameId = 0L
     private var endProgress = ""
-    private var endMelhor = 0
-    private var endOtimo = 0
-    private var endPerdida = 0
+    private var endDestaques: List<Pair<CategoriaLance, Int>> = emptyList()
     private var endRefresh: (() -> Unit)? = null
     @Volatile private var endToken = 0
     private var endAnalysis: GameStore.Analysis? = null
@@ -1182,24 +1433,24 @@ class GameActivity : Activity() {
         var badge = ""
         var color = 0
         var name = "Bom lance"
-        if (loss >= 300) {
+        if (loss >= AvaliacaoLances.ERRO_GRAVE_DE) {
             badge = "??"
             color = Color.parseColor("#E03030")
             name = "Erro grave"
-        } else if (loss >= 150) {
+        } else if (loss >= AvaliacaoLances.ERRO_DE) {
             badge = "?"
             color = Color.parseColor("#F57C00")
             name = "Erro"
-        } else if (loss >= 70) {
+        } else if (loss >= AvaliacaoLances.IMPRECISAO_DE) {
             badge = "?!"
             color = Color.parseColor("#E0A800")
             name = "Imprecisão"
-        } else if (loss <= 10) {
+        } else if (loss <= AvaliacaoLances.MELHOR_ATE) {
             name = "Melhor lance"
         }
         if (badge.isNotEmpty()) board.setBadge(Chess.mTo(m), badge, color)
         var t = "Seu lance: " + name
-        if (loss >= 70 && bestUci.length >= 4) t += " — melhor era " + bestUci.substring(0, 2) + "-" + bestUci.substring(2, 4)
+        if (loss >= AvaliacaoLances.IMPRECISAO_DE && bestUci.length >= 4) t += " — melhor era " + bestUci.substring(0, 2) + "-" + bestUci.substring(2, 4)
         verdictText = t
         refreshStatus()
     }
@@ -1386,9 +1637,7 @@ class GameActivity : Activity() {
         if (endGameId == gameId && endState != 0) return
         endGameId = gameId
         endAnalysis = null
-        endMelhor = 0
-        endOtimo = 0
-        endPerdida = 0
+        endDestaques = emptyList()
         if (moves.isEmpty()) {
             endState = 3
             endProgress = ""
@@ -1400,7 +1649,7 @@ class GameActivity : Activity() {
             return
         }
         endState = 1
-        endProgress = "Analisando a partida…"
+        endProgress = ""
         endToken++
         val myToken = endToken
         val id = gameId
@@ -1414,6 +1663,7 @@ class GameActivity : Activity() {
         val played = ArrayList<String>()
         for (m in moves) played.add(uciOf(m))
         val humanIsWhite = humanWhite
+        val playedMoves = ArrayList<Int>(moves)
         val cancel: () -> Boolean = { destroyed || myToken != endToken }
         exec.execute {
             var ok = true
@@ -1433,7 +1683,9 @@ class GameActivity : Activity() {
                     ok = false
                 } else {
                     e.setGameSkill(20)
-                    appliedSkill = 20
+                    // setGameSkill deixa 1 linha so; candidates() volta para 2 linhas (o 2o melhor e usado no "Genial")
+                    e.candidates(Chess.toFen(list[0]), 2, 30, cancel)
+                    appliedSkill = -1 // o proximo lance do bot aplica o nivel dele de novo
                     for (k in 0..n) {
                         if (cancel()) {
                             ok = false
@@ -1454,13 +1706,6 @@ class GameActivity : Activity() {
                         best[k] = r.best
                         second[k] = r.second
                         score2[k] = evalValue2(r)
-                        val kk = k
-                        runOnUiThread {
-                            if (!destroyed && myToken == endToken) {
-                                endProgress = "Analisando a partida… " + (kk + 1) + " de " + (n + 1)
-                                onAnalysisChanged()
-                            }
-                        }
                     }
                 }
             } catch (ex: Exception) {
@@ -1482,20 +1727,16 @@ class GameActivity : Activity() {
                 for (k in 0..n) sc.add(score[k])
                 val an = GameStore.Analysis(bl, ll, sl, sc, s2)
                 GameStore.saveAnalysis(applicationContext, id, an)
-                // Seus lances: Melhor = perda 0; Ótimo = perda abaixo de 70 (o limite da imprecisão); Chance perdida = 70 ou mais
-                var m1 = 0
-                var m2 = 0
-                var m3 = 0
-                for (i in 0 until n) {
-                    if ((i % 2 == 0) != humanIsWhite) continue
-                    val l = ll[i]
-                    if (l == 0) m1++ else if (l < 70) m2++ else m3++
+                // Etapa 3: resumo dos seus lances (se algo falhar aqui, o resumo fica vazio e a revisao continua funcionando)
+                var resumo: List<Pair<CategoriaLance, Int>> = emptyList()
+                try {
+                    val cats = AvaliacaoLances.categorias(playedMoves, list, an)
+                    resumo = AvaliacaoLances.destaques(humanIsWhite, cats, ll)
+                } catch (ex: Exception) {
                 }
                 runOnUiThread {
                     if (!destroyed && myToken == endToken) {
-                        endMelhor = m1
-                        endOtimo = m2
-                        endPerdida = m3
+                        endDestaques = resumo
                         endState = 2
                         endAnalysis = an
                         onAnalysisChanged()
@@ -1513,29 +1754,64 @@ class GameActivity : Activity() {
         }
     }
 
-    // Uma coluna do resumo: bolinha com o simbolo + numero, e o nome embaixo
-    private fun statCol(sym: String, color: Int, count: Int, label: String): LinearLayout {
+    // Uma coluna do resumo: selo da categoria + numero, e o nome embaixo
+    private fun statCol(cat: CategoriaLance, count: Int): LinearLayout {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        val ic = txt(sym, 14f, Color.parseColor("#262626"), true)
-        ic.gravity = Gravity.CENTER
-        val ob = GradientDrawable()
-        ob.shape = GradientDrawable.OVAL
-        ob.setColor(color)
-        ic.background = ob
-        top.addView(ic, LinearLayout.LayoutParams(dp(30), dp(30)))
-        val num = txt(count.toString(), 24f, color, true)
+        top.addView(SeloLance(this, cat), LinearLayout.LayoutParams(dp(34), dp(34)))
+        val num = txt(count.toString(), 24f, cat.cor, true)
         num.setPadding(dp(8), 0, 0, 0)
         top.addView(num)
         col.addView(top)
-        val lb = txt(label, 13f, color, true)
+        val lb = txt(cat.nome, 13f, cat.cor, true)
         lb.gravity = Gravity.CENTER
+        lb.setPadding(0, dp(4), 0, 0)
         col.addView(lb)
         return col
+    }
+
+    // Enquanto analisa: 3 selos subindo e descendo, um depois do outro
+    private fun waitingRow(): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.clipChildren = false
+        val icons = ArrayList<View>()
+        for (cat in listOf(CategoriaLance.OTIMO, CategoriaLance.MELHOR, CategoriaLance.GENIAL)) {
+            val cell = FrameLayout(this)
+            cell.clipChildren = false
+            val ic = SeloLance(this, cat)
+            cell.addView(ic, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+            row.addView(cell, LinearLayout.LayoutParams(0, dp(58), 1f))
+            icons.add(ic)
+        }
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = 1200L
+        anim.repeatCount = ValueAnimator.INFINITE
+        anim.interpolator = LinearInterpolator()
+        anim.addUpdateListener { a ->
+            val t = a.animatedValue as Float
+            for (i in icons.indices) {
+                val wave = maxOf(0f, kotlin.math.sin(2.0 * Math.PI * (t - i * 0.18f)).toFloat())
+                icons[i].translationY = -dp(9) * wave
+                icons[i].scaleX = 0.9f + 0.18f * wave
+                icons[i].scaleY = 0.9f + 0.18f * wave
+                icons[i].alpha = 0.55f + 0.45f * wave
+            }
+        }
+        row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                anim.start()
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                anim.cancel()
+            }
+        })
+        return row
     }
 
         private fun showEnd() {
@@ -1551,16 +1827,14 @@ class GameActivity : Activity() {
             val gray = Color.parseColor("#B0B0B0")
             val cream = Color.parseColor("#E9D9A6")
 
-            // Tela cheia: fundo escuro do jogo, cartao no meio
-            val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+            // Etapa 3: janela transparente por cima da partida, com o tabuleiro escurecido atras e o quadro no meio
+            val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
             d.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val root = FrameLayout(this)
-            root.setBackgroundColor(ZUi.gameBg)
+            root.setBackgroundColor(Color.parseColor("#A6000000"))
             val scroll = android.widget.ScrollView(this)
             scroll.isFillViewport = true
-            val scrollLp = FrameLayout.LayoutParams(match, match)
-            scrollLp.bottomMargin = dp(72)
-            root.addView(scroll, scrollLp)
+            root.addView(scroll, FrameLayout.LayoutParams(match, match))
             val holder = LinearLayout(this)
             holder.orientation = LinearLayout.VERTICAL
             holder.gravity = Gravity.CENTER
@@ -1573,42 +1847,6 @@ class GameActivity : Activity() {
             val cardW = minOf(resources.displayMetrics.widthPixels - dp(40), dp(440))
             holder.addView(card, LinearLayout.LayoutParams(cardW, wrap))
             d.setContentView(root)
-
-            // Barra de baixo: Opcoes, Mais (novo bot) e Analisar (abre a revisao no tabuleiro)
-            val bottom = LinearLayout(this)
-            bottom.orientation = LinearLayout.VERTICAL
-            val goldLine = View(this)
-            goldLine.setBackgroundColor(Gold.border)
-            bottom.addView(goldLine, LinearLayout.LayoutParams(match, dp(1)))
-            val bar = LinearLayout(this)
-            bar.orientation = LinearLayout.HORIZONTAL
-            bar.setBackgroundColor(Color.parseColor("#F2080808"))
-            bar.setPadding(0, dp(8), 0, dp(10))
-            fun barItem(icon: Int, label: String, onClick: () -> Unit) {
-                val box = LinearLayout(this)
-                box.orientation = LinearLayout.VERTICAL
-                box.gravity = Gravity.CENTER_HORIZONTAL
-                box.isClickable = true
-                val ic = ImageView(this)
-                ic.setImageResource(icon)
-                box.addView(ic, LinearLayout.LayoutParams(dp(26), dp(26)))
-                val tv = txt(label, 13f, Gold.gold, false)
-                tv.gravity = Gravity.CENTER
-                tv.maxLines = 1
-                val tvp = LinearLayout.LayoutParams(wrap, wrap)
-                tvp.topMargin = dp(3)
-                box.addView(tv, tvp)
-                box.setOnClickListener { onClick() }
-                bar.addView(box, LinearLayout.LayoutParams(0, wrap, 1f))
-            }
-            barItem(R.drawable.ic_g_menu, "Opções") { showOptions() }
-            barItem(R.drawable.ic_g_plus, "Mais") {
-                d.dismiss()
-                showSetup(false)
-            }
-            barItem(R.drawable.ic_g_search, "Analisar") { d.cancel() }
-            bottom.addView(bar, LinearLayout.LayoutParams(match, wrap))
-            root.addView(bottom, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM))
 
             // cabecalho: resultado, motivo e X
             val head = FrameLayout(this)
@@ -1684,10 +1922,14 @@ class GameActivity : Activity() {
             l2p.topMargin = dp(16)
             body.addView(line2, l2p)
 
-            // resumo dos seus lances (ou o andamento da analise)
+            // resumo dos seus lances (ou os selos oscilando enquanto analisa), no mesmo lugar
             val statsBox = LinearLayout(this)
             statsBox.orientation = LinearLayout.VERTICAL
-            statsBox.setPadding(0, dp(16), 0, dp(16))
+            statsBox.gravity = Gravity.CENTER_VERTICAL
+            statsBox.minimumHeight = dp(100)
+            statsBox.clipChildren = false
+            body.clipChildren = false
+            statsBox.setPadding(0, dp(12), 0, dp(12))
             body.addView(statsBox, LinearLayout.LayoutParams(match, wrap))
 
             // Revisao da Partida (estrela dourada + texto serifado)
@@ -1755,19 +1997,27 @@ class GameActivity : Activity() {
             rl.topMargin = dp(10)
             body.addView(row, rl)
 
+            var shownState = -1
             fun refresh() {
-                statsBox.removeAllViews()
-                if (endState == 2) {
-                    val r = LinearLayout(this)
-                    r.orientation = LinearLayout.HORIZONTAL
-                    r.addView(statCol("\u2605", green, endMelhor, "Melhor"), LinearLayout.LayoutParams(0, wrap, 1f))
-                    r.addView(statCol("\u2714", green, endOtimo, "Ótimo"), LinearLayout.LayoutParams(0, wrap, 1f))
-                    r.addView(statCol("\u2715", Color.parseColor("#E5584B"), endPerdida, "Chance Perdida"), LinearLayout.LayoutParams(0, wrap, 1f))
-                    statsBox.addView(r, LinearLayout.LayoutParams(match, wrap))
-                } else if (endProgress.isNotEmpty()) {
-                    val t = txt(endProgress, 14f, gray, false)
-                    t.gravity = Gravity.CENTER
-                    statsBox.addView(t, LinearLayout.LayoutParams(match, wrap))
+                // so remonta quando o estado muda, para a animacao nao recomecar
+                if (shownState != endState) {
+                    shownState = endState
+                    statsBox.removeAllViews()
+                    if (endState == 1) {
+                        statsBox.addView(waitingRow(), LinearLayout.LayoutParams(match, wrap))
+                    } else if (endState == 2 && endDestaques.isNotEmpty()) {
+                        val r = LinearLayout(this)
+                        r.orientation = LinearLayout.HORIZONTAL
+                        for (item in endDestaques) r.addView(statCol(item.first, item.second), LinearLayout.LayoutParams(0, wrap, 1f))
+                        statsBox.addView(r, LinearLayout.LayoutParams(match, wrap))
+                    } else {
+                        val msg = if (endState == 2) "Sem lances seus para avaliar." else endProgress
+                        if (msg.isNotEmpty()) {
+                            val t = txt(msg, 14f, gray, false)
+                            t.gravity = Gravity.CENTER
+                            statsBox.addView(t, LinearLayout.LayoutParams(match, wrap))
+                        }
+                    }
                 }
                 val ready = endState != 1
                 review.isEnabled = ready
@@ -1783,11 +2033,13 @@ class GameActivity : Activity() {
                 }
             }
             val w = d.window
-            w?.setBackgroundDrawable(ColorDrawable(ZUi.gameBg))
+            w?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND) // o escurecido e o fundo do root
             w?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            w?.statusBarColor = ZUi.gameBg
-            w?.navigationBarColor = ZUi.gameBg
+            val barShade = Color.parseColor("#060606") // a cor do jogo ja escurecida
+            w?.statusBarColor = barShade
+            w?.navigationBarColor = barShade
             d.setCanceledOnTouchOutside(false)
             endDlg = d
             refresh()
@@ -1936,25 +2188,25 @@ class GameActivity : Activity() {
             var badge = ""
             var color = 0
             var name = "Bom lance"
-            if (loss >= 300) {
+            if (loss >= AvaliacaoLances.ERRO_GRAVE_DE) {
                 badge = "??"
                 color = Color.parseColor("#E03030")
                 name = "Erro grave"
-            } else if (loss >= 150) {
+            } else if (loss >= AvaliacaoLances.ERRO_DE) {
                 badge = "?"
                 color = Color.parseColor("#F57C00")
                 name = "Erro"
-            } else if (loss >= 70) {
+            } else if (loss >= AvaliacaoLances.IMPRECISAO_DE) {
                 badge = "?!"
                 color = Color.parseColor("#E0A800")
                 name = "Imprecisão"
-            } else if (loss <= 10) {
+            } else if (loss <= AvaliacaoLances.MELHOR_ATE) {
                 name = "Melhor lance"
             }
             if (badge.isNotEmpty()) board.setBadge(Chess.mTo(moves[k - 1]), badge, color)
             verdict = "Seu lance: " + name
             val b = a.best[k - 1]
-            if (loss >= 70 && b.length >= 4) verdict += " — melhor era " + b.substring(0, 2) + "-" + b.substring(2, 4)
+            if (loss >= AvaliacaoLances.IMPRECISAO_DE && b.length >= 4) verdict += " — melhor era " + b.substring(0, 2) + "-" + b.substring(2, 4)
         }
         lastText = if (k == 0) "Posição inicial" else "Lance " + k + " de " + moves.size + ": " + sanList[k - 1]
         verdictText = verdict
