@@ -16,6 +16,9 @@ class SfResult(
     val second: String = "", val cp2: Int = 0, val mate2: Int = 0, val hasMate2: Boolean = false
 )
 
+/** Um lance candidato (MultiPV): lance UCI e nota em centipeoes para quem joga (mate vira +-10000). */
+class SfCand(val uci: String, val cp: Int)
+
 /**
  * Etapa 5b: roda o Stockfish como programa de linha de comando e fala com ele pelo protocolo UCI.
  * O programa vem dentro do APK como libstockfish.so (so assim o Android deixa executar).
@@ -260,6 +263,83 @@ class StockfishEngine(private val ctx: Context) {
             for (k in 1..n) {
                 val m = found[k] ?: continue
                 out.add(m)
+            }
+            return out
+        } catch (e: Exception) {
+            if (error.isEmpty()) fail("erro falando com o Stockfish (" + e.javaClass.simpleName + ")")
+            return emptyList()
+        }
+    }
+
+    // Bot humano: os n melhores lances COM a nota de cada um (MultiPV n), em ate moveMs, do melhor para o pior.
+    // Volta o MultiPV para 1 no fim (como setGameSkill). Lista vazia se der erro ou se for cancelado (cancel() == true).
+    fun candidatesScored(fen: String, n: Int, moveMs: Int, cancel: () -> Boolean): List<SfCand> {
+        try {
+            lines.clear()
+            send("setoption name MultiPV value $n")
+            send("position fen $fen")
+            send("go movetime $moveMs")
+            val end = System.currentTimeMillis() + moveMs + 8000L
+            val moveOf = HashMap<Int, String>()
+            val scoreOf = HashMap<Int, Int>()
+            var stopSent = false
+            while (true) {
+                if (!stopSent && cancel()) {
+                    send("stop")
+                    stopSent = true
+                }
+                if (System.currentTimeMillis() > end) {
+                    fail("o Stockfish demorou demais para responder")
+                    return emptyList()
+                }
+                val line = lines.poll(100L, TimeUnit.MILLISECONDS) ?: continue
+                if (line == eofMark) {
+                    fail(closedMsg())
+                    return emptyList()
+                }
+                if (line.startsWith("bestmove")) break
+                if (line.startsWith("info") && line.contains(" multipv ") && line.contains(" pv ") && line.contains(" score ") &&
+                    !line.contains("lowerbound") && !line.contains("upperbound")) {
+                    val tk = line.trim().split(" ")
+                    var mpv = 0
+                    var first = ""
+                    var sc = 0
+                    var gotScore = false
+                    var i = 0
+                    while (i < tk.size - 1) {
+                        val w = tk[i]
+                        if (w == "multipv") {
+                            mpv = tk[i + 1].toIntOrNull() ?: 0
+                        } else if (w == "pv" && first.isEmpty()) {
+                            first = tk[i + 1]
+                        } else if (w == "score" && i + 2 < tk.size) {
+                            val v = tk[i + 2].toIntOrNull()
+                            if (v != null) {
+                                if (tk[i + 1] == "cp") {
+                                    sc = v.coerceIn(-9000, 9000)
+                                    gotScore = true
+                                } else if (tk[i + 1] == "mate") {
+                                    sc = if (v > 0) 10000 else -10000
+                                    gotScore = true
+                                }
+                            }
+                        }
+                        i++
+                    }
+                    // a linha mais nova (maior profundidade) de cada posicao no ranking sobrescreve a anterior
+                    if (mpv > 0 && gotScore && first.length >= 4) {
+                        moveOf[mpv] = first
+                        scoreOf[mpv] = sc
+                    }
+                }
+            }
+            send("setoption name MultiPV value 1")
+            if (stopSent) return emptyList()
+            val out = ArrayList<SfCand>()
+            for (k in 1..n) {
+                val m = moveOf[k] ?: continue
+                val v = scoreOf[k] ?: continue
+                out.add(SfCand(m, v))
             }
             return out
         } catch (e: Exception) {

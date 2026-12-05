@@ -4,14 +4,18 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -444,6 +448,25 @@ class GamesActivity : Activity() {
     }
 }
 
+/** Andamento da analise automatica do fim da partida (feita na tela de jogo). A Revisao le daqui para mostrar a barra de porcentagem. */
+object AnaliseAndamento {
+    @Volatile var id = 0L
+    @Volatile var estado = 0 // 0 = nada, 1 = analisando, 2 = pronta (ja salva), 3 = nao terminou
+    @Volatile var feito = 0
+    @Volatile var total = 1
+
+    fun comecar(gameId: Long, posicoes: Int) {
+        id = gameId
+        total = posicoes
+        feito = 0
+        estado = 1
+    }
+
+    fun terminar(gameId: Long, novoEstado: Int) {
+        if (id == gameId) estado = novoEstado
+    }
+}
+
 /** Rever uma partida salva, lance a lance, e analisar com o Stockfish (Etapa 6). */
 class ReviewActivity : Activity() {
 
@@ -453,6 +476,8 @@ class ReviewActivity : Activity() {
     private lateinit var col: LinearLayout
     private lateinit var resBox: LinearLayout
     private lateinit var progress: TextView
+    private lateinit var bar: ProgressBar
+    private val handler = Handler(Looper.getMainLooper())
     private lateinit var analyzeBtn: Button
     private val mv = ArrayList<Int>()
     private val poss = ArrayList<ChessPos>()
@@ -524,6 +549,14 @@ class ReviewActivity : Activity() {
 
         analyzeBtn = ZUi.button(this, col, R.drawable.ic_livro, "Analisar partida", 56) { startAnalysis() }
         progress = ZUi.label(this, col, "", 14f)
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        bar.max = 100
+        bar.progressTintList = ColorStateList.valueOf(Color.parseColor("#E8C547"))
+        bar.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#33FFFFFF"))
+        bar.visibility = View.GONE
+        val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ZUi.dp(this, 10))
+        blp.bottomMargin = ZUi.dp(this, 10)
+        col.addView(bar, blp)
         resBox = LinearLayout(this)
         resBox.orientation = LinearLayout.VERTICAL
         col.addView(resBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -549,11 +582,54 @@ class ReviewActivity : Activity() {
         renderAnalysis()
         show(mv.size)
         ready = true
+        // Veio do fim da partida e a analise ainda esta rodando la: continua rodando, e aqui aparece a barra de porcentagem
+        if (analysis == null && AnaliseAndamento.id == id && AnaliseAndamento.estado == 1) {
+            analyzing = true
+            showProgress(AnaliseAndamento.feito, AnaliseAndamento.total)
+            handler.postDelayed(watcher, 200L)
+        }
     }
 
     override fun onDestroy() {
         cancelled = true
+        handler.removeCallbacks(watcher)
         super.onDestroy()
+    }
+
+    // Barra e texto de porcentagem (done de total posicoes)
+    private fun showProgress(done: Int, total: Int) {
+        val pct = if (total <= 0) 0 else (done * 100 / total).coerceIn(0, 100)
+        bar.visibility = View.VISIBLE
+        bar.progress = pct
+        progress.text = "Analisando a partida… " + pct + "%"
+    }
+
+    // Acompanha a analise que a tela de jogo esta fazendo e, quando termina, mostra o resultado aqui
+    private val watcher = object : Runnable {
+        override fun run() {
+            if (cancelled) return
+            val st = AnaliseAndamento
+            if (st.id != game.id || st.estado == 3) {
+                analyzing = false
+                bar.visibility = View.GONE
+                progress.text = "A análise automática não terminou. Toque em \"Analisar partida\" para tentar de novo."
+            } else if (st.estado == 2) {
+                val a = GameStore.loadAnalysis(applicationContext, game.id)
+                analyzing = false
+                bar.visibility = View.GONE
+                if (a != null && a.best.size == mv.size) {
+                    analysis = a
+                    progress.text = "Análise pronta."
+                    renderAnalysis()
+                    show(idx)
+                } else {
+                    progress.text = "Não consegui carregar a análise. Toque em \"Analisar partida\"."
+                }
+            } else {
+                showProgress(st.feito, st.total)
+                handler.postDelayed(this, 200L)
+            }
+        }
     }
 
     private fun sq2(m: Int): String = BoardStyle.squareName(Chess.mFrom(m)) + "-" + BoardStyle.squareName(Chess.mTo(m))
@@ -672,7 +748,9 @@ class ReviewActivity : Activity() {
     private fun startAnalysis() {
         if (analyzing || mv.isEmpty()) return
         analyzing = true
-        analyzeBtn.isEnabled = false
+        // o botao nao escurece: enquanto analisa, tocar nele de novo nao faz nada (analyzing) e a barra mostra o andamento
+        bar.progress = 0
+        bar.visibility = View.VISIBLE
         progress.text = "Iniciando o Stockfish…"
         val n = mv.size
         val list = ArrayList<ChessPos>(poss)
@@ -717,7 +795,7 @@ class ReviewActivity : Activity() {
                         second[k] = r.second
                         score2[k] = value2(r)
                         val kk = k
-                        runOnUiThread { progress.text = "Analisando posição " + (kk + 1) + " de " + (n + 1) + "…" }
+                        runOnUiThread { showProgress(kk + 1, n + 1) }
                     }
                 }
             } catch (e: Exception) {
@@ -746,7 +824,7 @@ class ReviewActivity : Activity() {
             if (!cancelled) {
                 runOnUiThread {
                     analyzing = false
-                    analyzeBtn.isEnabled = true
+                    bar.visibility = View.GONE
                     if (ok) {
                         analysis = GameStore.Analysis(bl, ll, sl, sc, s2)
                         progress.text = "Análise pronta."

@@ -159,8 +159,8 @@ class BoardView(ctx: Context) : View(ctx) {
     }
 
     // Faz o lance (ja conferido como legal) e avisa a tela.
-    // Etapa 3: tempo do deslize da peca em milissegundos. Mais alto = mais lento (era 200). Mude aqui para ajustar.
-    private val SLIDE_MS = 380L
+    // Etapa 3: tempo do deslize da peca em milissegundos. Mais alto = mais lento (era 200, depois 380). Mude aqui para ajustar.
+    private val SLIDE_MS = 550L
 
     // Etapa 3: true enquanto uma peca ainda esta deslizando
     val animating: Boolean get() = animTo >= 0
@@ -899,10 +899,23 @@ class GameActivity : Activity() {
 
     private val levelNames = arrayOf("1 - Iniciante", "2 - Fácil", "3 - Casual", "4 - Intermediário", "5 - Avançado", "6 - Forte", "7 - Mestre", "8 - Máximo")
     private val levelTitles = arrayOf("Iniciante", "Fácil", "Casual", "Intermediário", "Avançado", "Forte", "Mestre", "Máximo")
-    // Elo aproximado de cada nivel (estimativa; mude aqui se quiser outros numeros)
-    private val levelElo = intArrayOf(800, 1100, 1400, 1700, 2000, 2300, 2600, 3000)
-    private val levelSkill = intArrayOf(0, 3, 6, 9, 12, 15, 18, 20)
-    private val levelMs = intArrayOf(100, 150, 250, 400, 600, 900, 1500, 2500)
+    // Elo APROXIMADO de cada nivel (estimativa; nao e igual ao do chess.com; mude aqui se quiser outros numeros)
+    private val levelElo = intArrayOf(250, 500, 800, 1100, 1500, 1900, 2400, 3000)
+    // Bot humano: o Stockfish roda sempre na forca maxima so para listar e dar nota aos melhores lances;
+    // quem ESCOLHE o lance e o app, com as 5 tabelas abaixo (uma posicao por nivel, do 1 ao 8).
+    // Tempo de busca do Stockfish por lance (ms)
+    private val levelMs = intArrayOf(80, 100, 150, 250, 400, 700, 1200, 2500)
+    // Quantos lances candidatos ele lista (1 = joga sempre o melhor)
+    private val levelCands = intArrayOf(6, 6, 5, 5, 4, 3, 3, 1)
+    // "Temperatura" em centipeoes: quanto maior, mais ele aceita lances piores
+    private val levelTemp = intArrayOf(450, 280, 150, 85, 45, 25, 10, 1)
+    // Pior perda (centipeoes) que ele aceita num candidato (100 = um peao)
+    private val levelMaxLoss = intArrayOf(1000, 650, 380, 230, 130, 70, 30, 0)
+    // Chance de jogar um lance legal qualquer (so nos niveis mais baixos)
+    private val levelRandom = doubleArrayOf(0.20, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    // O bot espera entre estes dois tempos (ms), contados desde o seu lance, antes de jogar
+    private val botWaitMin = 1000L
+    private val botWaitMax = 2000L
     // Tempo (ms) que o Stockfish gasta em CADA uma das 2 posicoes da avaliacao ao vivo do seu lance (antes eram 350)
     private val evalMs = 1000
 
@@ -910,7 +923,7 @@ class GameActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun botLabel(l: Int): String = levelTitles[l] + " (" + levelElo[l] + ")"
+    private fun botLabel(l: Int): String = levelTitles[l] + " (≈" + levelElo[l] + ")"
 
     private fun dlg(): AlertDialog.Builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
 
@@ -1008,7 +1021,7 @@ class GameActivity : Activity() {
         rv.addView(txt("\u2605", 18f, Color.WHITE, true))
         rv.addView(txt("Revisar", 12f, Color.WHITE, true))
         rv.setOnClickListener {
-            if (endState != 1) startActivity(android.content.Intent(this, ReviewActivity::class.java).putExtra("id", gameId))
+            startActivity(android.content.Intent(this, ReviewActivity::class.java).putExtra("id", gameId))
         }
         val rvp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
         rvp.leftMargin = dp(6)
@@ -1279,7 +1292,7 @@ class GameActivity : Activity() {
                 val nameRow = LinearLayout(this)
                 nameRow.orientation = LinearLayout.HORIZONTAL
                 nameRow.addView(txt(levelTitles[selLevel], 19f, Color.WHITE, true))
-                val eloTv = txt(levelElo[selLevel].toString(), 14f, Color.parseColor("#A0A0A0"), false)
+                val eloTv = txt("≈" + levelElo[selLevel], 14f, Color.parseColor("#A0A0A0"), false)
                 eloTv.setPadding(dp(8), dp(4), 0, 0)
                 nameRow.addView(eloTv)
                 info.addView(nameRow)
@@ -1696,6 +1709,7 @@ class GameActivity : Activity() {
             endProgress = "Não consegui analisar a partida."
             return
         }
+        AnaliseAndamento.comecar(id, n + 1)
         val played = ArrayList<String>()
         for (m in moves) played.add(uciOf(m))
         val humanIsWhite = humanWhite
@@ -1723,6 +1737,7 @@ class GameActivity : Activity() {
                     e.candidates(Chess.toFen(list[0]), 2, 30, cancel)
                     appliedSkill = -1 // o proximo lance do bot aplica o nivel dele de novo
                     for (k in 0..n) {
+                        AnaliseAndamento.feito = k
                         if (cancel()) {
                             ok = false
                             break
@@ -1747,7 +1762,10 @@ class GameActivity : Activity() {
             } catch (ex: Exception) {
                 ok = false
             }
-            if (cancel()) return@execute
+            if (cancel()) {
+                AnaliseAndamento.terminar(id, 3)
+                return@execute
+            }
             if (ok) {
                 val bl = ArrayList<String>()
                 val ll = ArrayList<Int>()
@@ -1763,6 +1781,7 @@ class GameActivity : Activity() {
                 for (k in 0..n) sc.add(score[k])
                 val an = GameStore.Analysis(bl, ll, sl, sc, s2)
                 GameStore.saveAnalysis(applicationContext, id, an)
+                AnaliseAndamento.terminar(id, 2)
                 // Etapa 3: resumo dos seus lances (se algo falhar aqui, o resumo fica vazio e a revisao continua funcionando)
                 var resumo: List<Pair<CategoriaLance, Int>> = emptyList()
                 var todas: List<CategoriaLance> = emptyList()
@@ -1781,6 +1800,7 @@ class GameActivity : Activity() {
                     }
                 }
             } else {
+                AnaliseAndamento.terminar(id, 3)
                 runOnUiThread {
                     if (!destroyed && myToken == endToken) {
                         endState = 3
@@ -1847,13 +1867,13 @@ class GameActivity : Activity() {
             override fun run() {
                 step++
                 for (i in icons.indices) icons[i].cat = all[(step + i * 3) % all.size]
-                row.postDelayed(this, 450L) // tempo de cada troca em milissegundos
+                row.postDelayed(this, 200L) // tempo de cada troca em milissegundos (era 450)
             }
         }
         row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 anim.start()
-                row.postDelayed(swap, 450L)
+                row.postDelayed(swap, 200L)
             }
 
             override fun onViewDetachedFromWindow(v: View) {
@@ -1995,10 +2015,9 @@ class GameActivity : Activity() {
             Gold.serif(rvTx, 21f, Gold.gold, false)
             rvTx.setPadding(dp(12), 0, 0, 0)
             review.addView(rvTx)
+            // abre a Revisao mesmo com a analise em andamento: la aparece a barra de porcentagem
             review.setOnClickListener {
-                if (endState != 1) {
-                    startActivity(android.content.Intent(this, ReviewActivity::class.java).putExtra("id", gameId))
-                }
+                startActivity(android.content.Intent(this, ReviewActivity::class.java).putExtra("id", gameId))
             }
             if (moves.isNotEmpty()) body.addView(review, LinearLayout.LayoutParams(match, dp(60)))
 
@@ -2069,9 +2088,8 @@ class GameActivity : Activity() {
                         }
                     }
                 }
-                val ready = endState != 1
-                review.isEnabled = ready
-                review.alpha = if (ready) 1f else 0.45f
+                review.isEnabled = true
+                review.alpha = 1f
             }
             endRefresh = { refresh() }
             // Etapa 4: fechar o cartao (X ou botao voltar) abre a revisao da partida no tabuleiro
@@ -2254,7 +2272,7 @@ class GameActivity : Activity() {
         }
         setOn(bRvBack, k > 0)
         setOn(bRvFwd, k < moves.size)
-        bRvOpen.alpha = if (endState != 1) 1f else 0.5f
+        bRvOpen.alpha = 1f // nao escurece mais enquanto analisa
     }
 
     // A analise andou ou terminou: atualiza o cartao (se aberto) e a revisao (se aberta)
@@ -2331,6 +2349,9 @@ class GameActivity : Activity() {
         val fen = Chess.toFen(p)
         val lvl = level
         val cancel: () -> Boolean = { destroyed || myGen != gen }
+        // o bot nao joga na hora: espera entre botWaitMin e botWaitMax, contados desde agora (o tempo da avaliacao do seu lance conta)
+        val t0 = System.currentTimeMillis()
+        val wantMs = botWaitMin + kotlin.random.Random.nextLong(botWaitMax - botWaitMin + 1L)
         exec.execute {
             var mv = 0
             try {
@@ -2354,14 +2375,22 @@ class GameActivity : Activity() {
                             if (mv != 0) board.play(mv)
                         }
                     }
-                    go()
+                    val wait = wantMs - (System.currentTimeMillis() - t0)
+                    if (wait > 0L) board.postDelayed({ go() }, wait) else go()
                 }
             }
         }
     }
 
-    // Roda na linha do motor (a mesma do start e do analyze do Stockfish)
+    // Roda na linha do motor (a mesma do start e do analyze do Stockfish).
+    // Bot humano: o Stockfish lista os melhores lances com nota; o app escolhe (pickHuman) pelo nivel. O nivel 8 joga sempre o melhor.
     private fun computeMove(p: ChessPos, fen: String, lvl: Int, cancel: () -> Boolean): Int {
+        // niveis mais baixos: as vezes joga um lance legal qualquer
+        if (levelRandom[lvl] > 0.0 && kotlin.random.Random.nextDouble() < levelRandom[lvl]) {
+            val t = IntArray(256)
+            val n = Chess.legal(p, t)
+            if (n > 0) return t[kotlin.random.Random.nextInt(n)]
+        }
         if (!useSimple) {
             val e = engine ?: StockfishEngine(applicationContext).also {
                 engine = it
@@ -2371,9 +2400,15 @@ class GameActivity : Activity() {
                 }
             }
             if (!useSimple) {
-                if (appliedSkill != levelSkill[lvl]) {
-                    e.setGameSkill(levelSkill[lvl])
-                    appliedSkill = levelSkill[lvl]
+                e.setGameSkill(20) // forca maxima (deixa 1 linha); o erro humano vem do pickHuman, nao do Skill Level
+                appliedSkill = 20
+                if (levelCands[lvl] > 1) {
+                    val cands = e.candidatesScored(fen, levelCands[lvl], levelMs[lvl], cancel)
+                    if (cancel()) return 0
+                    if (cands.isNotEmpty()) {
+                        val m = findMove(p, pickHuman(cands, lvl))
+                        if (m != 0) return m
+                    }
                 }
                 val r = e.analyze(fen, levelMs[lvl], cancel)
                 if (r != null) {
@@ -2390,6 +2425,26 @@ class GameActivity : Activity() {
         if (cancel()) return 0
         // Reserva: motor simples do app (mais fraco), se o Stockfish nao funcionar
         return Chess.search(p, 2 + lvl / 2, levelMs[lvl].toLong(), cancel).move
+    }
+
+    // Escolhe entre os candidatos (do melhor para o pior): cada um pesa exp(-perda / temperatura) e candidatos
+    // com perda acima do limite do nivel ficam de fora. Perda = nota do melhor - nota do candidato (centipeoes).
+    private fun pickHuman(c: List<SfCand>, lvl: Int): String {
+        val best = c[0].cp
+        val w = DoubleArray(c.size)
+        var total = 0.0
+        for (i in c.indices) {
+            val loss = maxOf(0, best - c[i].cp)
+            if (i > 0 && loss > levelMaxLoss[lvl]) continue
+            w[i] = Math.exp(-loss.toDouble() / levelTemp[lvl].toDouble())
+            total += w[i]
+        }
+        var r = kotlin.random.Random.nextDouble() * total
+        for (i in c.indices) {
+            r -= w[i]
+            if (w[i] > 0.0 && r <= 0.0) return c[i].uci
+        }
+        return c[0].uci
     }
 
     private fun uciOf(m: Int): String {

@@ -47,9 +47,24 @@ object Sounds {
         }
     }
 
+    /** Estalo seco: ruido so de agudos que some em poucos milissegundos. E o "tec" da peca tocando a madeira. */
+    private fun click(buf: FloatArray, startMs: Int, lenMs: Int, amp: Float, decay: Double, seed: Long) {
+        val rnd = Random(seed)
+        val start = startMs * RATE / 1000
+        val len = lenMs * RATE / 1000
+        var lp = 0f
+        for (i in 0 until len) {
+            if (start + i >= buf.size) break
+            val t = i / RATE.toDouble()
+            val n = rnd.nextFloat() * 2f - 1f
+            lp = lp * 0.8f + n * 0.2f
+            buf[start + i] += (n - lp) * exp(-decay * t).toFloat() * amp
+        }
+    }
+
     private fun build(kind: Int): ShortArray {
         val ms = when (kind) {
-            CAPTURE -> 220
+            CAPTURE -> 280
             CHECK -> 380
             END -> 800
             FALL -> 280
@@ -58,10 +73,16 @@ object Sounds {
         val buf = FloatArray(ms * RATE / 1000)
         when (kind) {
             CAPTURE -> {
-                knock(buf, 0, 90, 0.9f, 55.0, 11L)
-                knock(buf, 28, 90, 0.6f, 70.0, 12L)
-                tone(buf, 0, 200, 150.0, 0.8f, 28.0)
-                tone(buf, 0, 140, 300.0, 0.3f, 40.0)
+                // Captura: batida forte da peca na madeira + a peca capturada sendo tirada do tabuleiro (duas batidinhas)
+                click(buf, 0, 14, 0.9f, 800.0, 11L)
+                knock(buf, 0, 60, 0.6f, 110.0, 12L)
+                tone(buf, 0, 140, 240.0, 0.7f, 50.0)
+                tone(buf, 0, 100, 560.0, 0.4f, 70.0)
+                tone(buf, 0, 70, 1000.0, 0.22f, 110.0)
+                click(buf, 60, 10, 0.5f, 900.0, 13L)
+                tone(buf, 60, 80, 420.0, 0.3f, 80.0)
+                click(buf, 105, 8, 0.35f, 1000.0, 14L)
+                tone(buf, 105, 70, 520.0, 0.22f, 90.0)
             }
             CHECK -> {
                 knock(buf, 0, 60, 0.5f, 90.0, 21L)
@@ -81,10 +102,19 @@ object Sounds {
                 tone(buf, 0, 150, 60.0, 0.6f, 30.0)
             }
             else -> {
-                knock(buf, 0, 50, 0.55f, 95.0, 1L)
-                tone(buf, 0, 120, 190.0, 0.6f, 45.0)
-                tone(buf, 0, 90, 380.0, 0.22f, 60.0)
+                // Lance: "toc" seco de peca de madeira no tabuleiro (estalo + corpo oco + harmonicos de madeira)
+                click(buf, 0, 12, 0.6f, 900.0, 1L)
+                knock(buf, 0, 40, 0.35f, 160.0, 2L)
+                tone(buf, 0, 90, 310.0, 0.5f, 75.0)
+                tone(buf, 0, 70, 720.0, 0.3f, 95.0)
+                tone(buf, 0, 50, 1280.0, 0.15f, 130.0)
             }
+        }
+        // lance e captura: se somar mais que o maximo, diminui tudo junto (sem estourar)
+        if (kind == MOVE || kind == CAPTURE) {
+            var peak = 0f
+            for (v in buf) if (kotlin.math.abs(v) > peak) peak = kotlin.math.abs(v)
+            if (peak > 1f) for (i in buf.indices) buf[i] = buf[i] / peak
         }
         val out = ShortArray(buf.size)
         for (i in buf.indices) {
