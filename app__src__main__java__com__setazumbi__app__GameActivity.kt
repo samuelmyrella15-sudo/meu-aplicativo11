@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.animation.ValueAnimator
+import android.os.SystemClock
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
@@ -73,6 +74,9 @@ object BoardStyle {
 // Etapa 2: toque na peça mostra os lances legais; toque no destino faz o lance. As duas cores jogam no mesmo aparelho.
 class BoardView(ctx: Context) : View(ctx) {
 
+    // Carrega os sons (arquivos .ogg) uma vez; vale para o jogo, a revisao e o treino
+    init { Sounds.init(ctx) }
+
     var pos: ChessPos = BoardStyle.startPosition()
         set(v) {
             field = v
@@ -116,14 +120,7 @@ class BoardView(ctx: Context) : View(ctx) {
         pos = p
         val mate = legalCount == 0 && Chess.inCheck(p)
         val ended = legalCount == 0 || Chess.insufficient(p.b)
-        val kind = when {
-            mate -> if (capture) Sounds.CAPTURE else Sounds.MOVE
-            ended -> Sounds.END
-            Chess.inCheck(p) -> Sounds.CHECK
-            capture -> Sounds.CAPTURE
-            else -> Sounds.MOVE
-        }
-        Sounds.play(kind)
+        Sounds.play(moveSound(mover, from, to, capture, p, mate, ended))
         startAnim(from, to, p.b[to], mate)
     }
 
@@ -162,8 +159,21 @@ class BoardView(ctx: Context) : View(ctx) {
     // Etapa 3: tempo do deslize da peca em milissegundos. Mais alto = mais lento (era 200, depois 380). Mude aqui para ajustar.
     private val SLIDE_MS = 550L
 
-    // Etapa 3: true enquanto uma peca ainda esta deslizando
-    val animating: Boolean get() = animTo >= 0
+    // Etapa 3: true enquanto uma peca ainda esta deslizando (conta pelo relogio, nao depende de a tela ter sido redesenhada)
+    val animating: Boolean get() = animTo >= 0 && SystemClock.uptimeMillis() - animStart < SLIDE_MS
+
+    // Escolhe o som do lance: mate/fim > xeque > roque > captura > lance normal
+    private fun moveSound(mover: Int, from: Int, to: Int, capture: Boolean, p: ChessPos, mate: Boolean, ended: Boolean): Int {
+        val castle = abs(mover) == Chess.K && abs(to - from) == 2
+        return when {
+            mate -> if (capture) Sounds.CAPTURE else if (castle) Sounds.CASTLE else Sounds.MOVE
+            ended -> Sounds.END
+            Chess.inCheck(p) -> Sounds.CHECK
+            castle -> Sounds.CASTLE
+            capture -> Sounds.CAPTURE
+            else -> Sounds.MOVE
+        }
+    }
 
     // Etapa 1: animate = true faz a peca deslizar (SLIDE_MS) e toca o som; false e para remontar posicoes sem efeito.
     fun play(m: Int, animate: Boolean = true) {
@@ -180,14 +190,7 @@ class BoardView(ctx: Context) : View(ctx) {
         val mate = legalCount == 0 && Chess.inCheck(pos)
         if (animate) {
             val ended = legalCount == 0 || Chess.insufficient(pos.b)
-            val kind = when {
-                mate -> if (capture) Sounds.CAPTURE else Sounds.MOVE
-                ended -> Sounds.END
-                Chess.inCheck(pos) -> Sounds.CHECK
-                capture -> Sounds.CAPTURE
-                else -> Sounds.MOVE
-            }
-            Sounds.play(kind)
+            Sounds.play(moveSound(mover, from, to, capture, pos, mate, ended))
             startAnim(from, to, pos.b[to], mate)
         } else if (mate) {
             layKing(false)
@@ -200,7 +203,9 @@ class BoardView(ctx: Context) : View(ctx) {
     private var animTo = -1
     private var animPiece = 0
     private var animT = 1f
-    private var animator: ValueAnimator? = null
+    // Relogio proprio (SystemClock): o deslize nao depende da escala de animacao do Android nem do modo economia
+    private var animStart = 0L
+    private var animThenFall = false
 
     // ---- Etapa 3: setas da analise ----
     private val arrows = ArrayList<IntArray>()
@@ -244,7 +249,8 @@ class BoardView(ctx: Context) : View(ctx) {
     private var fallPiece = 0
     private var fallT = 0f
     private var fallDone = false
-    private var fallAnimator: ValueAnimator? = null
+    private var fallStart = 0L
+    private var fallRunning = false
 
     // Deita o rei de quem perdeu (quem esta com a vez). animated = false: ja aparece deitado, sem som.
     private fun layKing(animated: Boolean) {
@@ -260,30 +266,49 @@ class BoardView(ctx: Context) : View(ctx) {
             return
         }
         fallT = 0f
-        val a = ValueAnimator.ofFloat(0f, 1f)
-        a.duration = 450L
-        a.addUpdateListener { va ->
-            fallT = va.animatedValue as Float
-            if (fallT >= 1f && !fallDone) {
-                fallDone = true
-                Sounds.play(Sounds.FALL)
-                Sounds.play(Sounds.END)
+        fallStart = SystemClock.uptimeMillis()
+        fallRunning = true
+        invalidate()
+    }
+
+    // Avanca o deslize da peca e a queda do rei pelo relogio. Chamado no comeco de cada onDraw.
+    private fun tickAnim() {
+        val now = SystemClock.uptimeMillis()
+        if (animTo >= 0) {
+            val x = ((now - animStart) / SLIDE_MS.toFloat()).coerceIn(0f, 1f)
+            if (x >= 1f) {
+                animT = 1f
+                animFrom = -1
+                animTo = -1
+                animPiece = 0
+                if (animThenFall) layKing(true)
+            } else {
+                animT = 1f - (1f - x) * (1f - x) // desacelera no fim (igual ao DecelerateInterpolator)
+                postInvalidateOnAnimation()
             }
-            invalidate()
         }
-        fallAnimator = a
-        a.start()
+        if (fallRunning) {
+            val x = ((now - fallStart) / 450f).coerceIn(0f, 1f)
+            fallT = x
+            if (x >= 1f) {
+                fallRunning = false
+                if (!fallDone) {
+                    fallDone = true
+                    Sounds.play(Sounds.MATE)
+                }
+            } else {
+                postInvalidateOnAnimation()
+            }
+        }
     }
 
     private fun stopAnim() {
-        fallAnimator?.cancel()
-        fallAnimator = null
+        fallRunning = false
         fallSq = -1
         fallPiece = 0
         fallT = 0f
         fallDone = false
-        animator?.cancel()
-        animator = null
+        animThenFall = false
         animFrom = -1
         animTo = -1
         animPiece = 0
@@ -291,27 +316,14 @@ class BoardView(ctx: Context) : View(ctx) {
     }
 
     private fun startAnim(from: Int, to: Int, piece: Int, thenFall: Boolean) {
-        // Etapa 3: se outra peca ainda estava deslizando, ela termina na hora (sem isso a animacao antiga apagaria a nova)
-        animator?.cancel()
+        // Etapa 3: se outra peca ainda estava deslizando, ela e substituida pela nova (so existe uma animacao por vez)
         animFrom = from
         animTo = to
         animPiece = piece
         animT = 0f
-        val a = ValueAnimator.ofFloat(0f, 1f)
-        a.duration = SLIDE_MS
-        a.interpolator = DecelerateInterpolator()
-        a.addUpdateListener { va ->
-            animT = va.animatedValue as Float
-            if (animT >= 1f) {
-                animFrom = -1
-                animTo = -1
-                animPiece = 0
-                if (thenFall) layKing(true)
-            }
-            invalidate()
-        }
-        animator = a
-        a.start()
+        animThenFall = thenFall
+        animStart = SystemClock.uptimeMillis()
+        invalidate()
     }
 
     // canto esquerdo / topo da casa na tela (respeita o lado de baixo)
@@ -418,6 +430,7 @@ class BoardView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        tickAnim()
         val size = width.toFloat()
         val sq = size / 8f
         val dark = BoardStyle.darkColors[boardStyle]
@@ -904,15 +917,15 @@ class GameActivity : Activity() {
     // Bot humano: o Stockfish roda sempre na forca maxima so para listar e dar nota aos melhores lances;
     // quem ESCOLHE o lance e o app, com as 5 tabelas abaixo (uma posicao por nivel, do 1 ao 8).
     // Tempo de busca do Stockfish por lance (ms)
-    private val levelMs = intArrayOf(80, 100, 150, 250, 400, 700, 1200, 2500)
+    private val levelMs = intArrayOf(100, 130, 150, 250, 400, 700, 1200, 2500)
     // Quantos lances candidatos ele lista (1 = joga sempre o melhor)
     private val levelCands = intArrayOf(6, 6, 5, 5, 4, 3, 3, 1)
     // "Temperatura" em centipeoes: quanto maior, mais ele aceita lances piores
-    private val levelTemp = intArrayOf(450, 280, 150, 85, 45, 25, 10, 1)
+    private val levelTemp = intArrayOf(380, 210, 150, 85, 45, 25, 10, 1)
     // Pior perda (centipeoes) que ele aceita num candidato (100 = um peao)
-    private val levelMaxLoss = intArrayOf(1000, 650, 380, 230, 130, 70, 30, 0)
+    private val levelMaxLoss = intArrayOf(850, 450, 380, 230, 130, 70, 30, 0)
     // Chance de jogar um lance legal qualquer (so nos niveis mais baixos)
-    private val levelRandom = doubleArrayOf(0.20, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    private val levelRandom = doubleArrayOf(0.14, 0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     // O bot espera entre estes dois tempos (ms), contados desde o seu lance, antes de jogar
     private val botWaitMin = 1000L
     private val botWaitMax = 2000L

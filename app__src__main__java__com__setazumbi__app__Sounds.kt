@@ -3,18 +3,71 @@ package com.setazumbi.app
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.SoundPool
+import android.content.Context
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
-/** Etapa 1: sons gerados no codigo (PCM 16 bits em memoria). Nao usa arquivo de audio. */
+/**
+ * Sons do jogo. MOVE, CAPTURE, CASTLE e MATE tocam os arquivos .ogg de res/raw (som_movimento, som_captura,
+ * som_roque, som_mate). Se o arquivo nao existir ou ainda nao carregou, toca o som gerado no codigo (PCM em memoria).
+ * CHECK, END e FALL continuam gerados no codigo.
+ */
 object Sounds {
     const val MOVE = 0
     const val CAPTURE = 1
     const val CHECK = 2
     const val END = 3
     const val FALL = 4
+    const val CASTLE = 5 // roque
+    const val MATE = 6   // batida do xeque-mate (rei tombando)
+
+    private val fileNames = arrayOf("som_movimento", "som_captura", "", "", "", "som_roque", "som_mate")
+    private var pool: SoundPool? = null
+    private val ids = IntArray(7)
+    private val ready = BooleanArray(7)
+    private var inited = false
+
+    /** Carrega os arquivos de som (so uma vez). Pode chamar de qualquer tela; se algo falhar, fica no som gerado. */
+    fun init(ctx: Context) {
+        if (inited) return
+        inited = true
+        try {
+            val c = ctx.applicationContext
+            val sp = SoundPool.Builder()
+                .setMaxStreams(4)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .build()
+            sp.setOnLoadCompleteListener { _, id, status ->
+                if (status == 0) for (k in ids.indices) if (ids[k] == id) ready[k] = true
+            }
+            for (k in fileNames.indices) {
+                if (fileNames[k].isEmpty()) continue
+                val res = c.resources.getIdentifier(fileNames[k], "raw", c.packageName)
+                if (res != 0) ids[k] = sp.load(c, res, 1)
+            }
+            pool = sp
+        } catch (e: Exception) {
+            pool = null
+        }
+    }
+
+    private fun playFile(kind: Int): Boolean {
+        val sp = pool ?: return false
+        if (!ready[kind] || ids[kind] == 0) return false
+        return try {
+            sp.play(ids[kind], 1f, 1f, 1, 0, 1f) != 0
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     private const val RATE = 22050
     private val tracks = arrayOfNulls<AudioTrack>(5)
@@ -146,8 +199,21 @@ object Sounds {
         return t
     }
 
-    /** Toca o som. Se der qualquer erro, fica mudo (o jogo continua normal). */
+    /** Toca o som: arquivo de res/raw se tiver; senao o som gerado no codigo. Se der qualquer erro, fica mudo. */
     fun play(kind: Int) {
+        if (kind < 0 || kind > 6) return
+        if (playFile(kind)) return
+        when (kind) {
+            CASTLE -> playSynth(MOVE)
+            MATE -> {
+                playSynth(FALL)
+                playSynth(END)
+            }
+            else -> playSynth(kind)
+        }
+    }
+
+    private fun playSynth(kind: Int) {
         if (kind < 0 || kind > 4 || failed[kind]) return
         try {
             var t = tracks[kind]
