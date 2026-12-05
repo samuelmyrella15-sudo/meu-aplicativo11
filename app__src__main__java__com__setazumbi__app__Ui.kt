@@ -167,4 +167,141 @@ object ZUi {
         a.setContentView(root)
         return col
     }
+
+    // ---------------- Etapa 2: pecas das telas organizadas (Configuracoes, Historico, Analise) ----------------
+
+    // Barras do sistema escuras, iguais ao fundo do jogo
+    @Suppress("DEPRECATION")
+    private fun darkBars(a: Activity) {
+        a.window.statusBarColor = gameBg
+        a.window.navigationBarColor = gameBg
+        a.window.decorView.systemUiVisibility = a.window.decorView.systemUiVisibility and
+            (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+    }
+
+    // Tela no estilo dourado: fundo escuro, seta de voltar, titulo em serifa e subtitulo. Devolve a coluna para o conteudo.
+    fun screenGold(a: Activity, title: String, subtitle: String): LinearLayout {
+        darkBars(a)
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val root = FrameLayout(a)
+        root.setBackgroundColor(gameBg)
+
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(a, 20), dp(a, 8), dp(a, 20), dp(a, 28))
+
+        val back = ImageView(a)
+        back.setImageResource(R.drawable.ic_b_voltar)
+        back.setColorFilter(Gold.gold)
+        back.setPadding(dp(a, 10), dp(a, 10), dp(a, 10), dp(a, 10))
+        back.contentDescription = "Voltar"
+        back.setOnClickListener { a.finish() }
+        col.addView(back, LinearLayout.LayoutParams(dp(a, 48), dp(a, 48)))
+
+        val t = TextView(a)
+        t.text = title
+        Gold.serif(t, 28f, Gold.gold, true)
+        t.setPadding(dp(a, 4), dp(a, 12), dp(a, 4), 0)
+        col.addView(t, LinearLayout.LayoutParams(match, wrap))
+        if (subtitle.isNotEmpty()) {
+            val s = TextView(a)
+            s.text = subtitle
+            Gold.serif(s, 15f, Gold.textSoft, false)
+            s.setPadding(dp(a, 4), dp(a, 4), dp(a, 4), 0)
+            col.addView(s, LinearLayout.LayoutParams(match, wrap))
+        }
+        col.addView(View(a), LinearLayout.LayoutParams(match, dp(a, 14)))
+
+        val scroll = ScrollView(a)
+        scroll.isFillViewport = true
+        scroll.addView(col, ViewGroup.LayoutParams(match, wrap))
+        root.addView(scroll, FrameLayout.LayoutParams(match, match))
+        a.setContentView(root)
+        return col
+    }
+
+    // Grupo de configuracoes: titulo pequeno dourado + cartao. Devolve o cartao para colocar as linhas dentro.
+    fun section(a: Activity, col: LinearLayout, title: String): LinearLayout {
+        val h = TextView(a)
+        h.text = title
+        Gold.serif(h, 13f, Gold.gold, true)
+        h.letterSpacing = 0.1f
+        h.setPadding(dp(a, 6), dp(a, 18), dp(a, 6), dp(a, 8))
+        col.addView(h, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val card = LinearLayout(a)
+        card.orientation = LinearLayout.VERTICAL
+        card.setPadding(dp(a, 16), dp(a, 16), dp(a, 16), dp(a, 16))
+        card.background = Gold.cardBg(a, 20f)
+        col.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return card
+    }
+
+    // Opcoes lado a lado (a escolhida fica dourada cheia). Mostra todas as opcoes de uma vez, sem precisar tocar para trocar.
+    fun chips(a: Activity, parent: LinearLayout, labels: List<String>, selected: Int, perRow: Int, onPick: (Int) -> Unit) {
+        val views = ArrayList<TextView>()
+        var cur = selected
+        fun paint() {
+            for (i in views.indices) {
+                val v = views[i]
+                if (i == cur) {
+                    v.background = Gold.fillBg(a, 14f)
+                    v.setTextColor(Gold.textDark)
+                } else {
+                    v.background = Gold.outlineBg(a, 14f)
+                    v.setTextColor(Gold.gold)
+                }
+            }
+        }
+        var rowLayout: LinearLayout? = null
+        for (i in labels.indices) {
+            if (i % perRow == 0) {
+                val r = LinearLayout(a)
+                r.orientation = LinearLayout.HORIZONTAL
+                val rlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                if (i > 0) rlp.topMargin = dp(a, 8)
+                parent.addView(r, rlp)
+                rowLayout = r
+            }
+            val tv = TextView(a)
+            tv.text = labels[i]
+            Gold.serif(tv, 14f, Gold.gold, true)
+            tv.gravity = Gravity.CENTER
+            tv.isClickable = true
+            tv.maxLines = 1
+            tv.setPadding(dp(a, 4), 0, dp(a, 4), 0)
+            val lp = LinearLayout.LayoutParams(0, dp(a, 44), 1f)
+            if (i % perRow != 0) lp.leftMargin = dp(a, 8)
+            rowLayout!!.addView(tv, lp)
+            views.add(tv)
+            val idx = i
+            tv.setOnClickListener {
+                cur = idx
+                paint()
+                onPick(idx)
+            }
+        }
+        // completa a ultima linha com espacos vazios para os botoes ficarem do mesmo tamanho
+        val rest = (perRow - labels.size % perRow) % perRow
+        for (k in 0 until rest) {
+            val lp = LinearLayout.LayoutParams(0, dp(a, 44), 1f)
+            lp.leftMargin = dp(a, 8)
+            rowLayout!!.addView(View(a), lp)
+        }
+        paint()
+    }
+
+    // Etiqueta arredondada colorida (ex.: "Permitido", "5 erros"). Pode ser chamada de novo para atualizar o texto.
+    fun pill(a: Activity, tv: TextView, text: String, color: Int) {
+        tv.text = text
+        Gold.serif(tv, 12f, color, true)
+        tv.gravity = Gravity.CENTER
+        tv.setPadding(dp(a, 10), dp(a, 4), dp(a, 10), dp(a, 4))
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.RECTANGLE
+        g.cornerRadius = dp(a, 14).toFloat()
+        g.setColor((color and 0x00FFFFFF) or 0x26000000)
+        g.setStroke(dp(a, 1), color)
+        tv.background = g
+    }
 }

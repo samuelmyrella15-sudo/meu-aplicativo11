@@ -114,13 +114,26 @@ class TrainActivity : Activity() {
         root.addView(scroll, FrameLayout.LayoutParams(match, match))
         setContentView(root)
 
-        // seta de voltar (dourada)
+        // topo: seta de voltar (dourada) e o nome da abertura na mesma linha
+        val topRow = LinearLayout(this)
+        topRow.orientation = LinearLayout.HORIZONTAL
+        topRow.gravity = Gravity.CENTER_VERTICAL
         val back = ImageView(this)
         back.setImageResource(R.drawable.ic_b_voltar)
         back.setColorFilter(Gold.gold)
         back.setPadding(dp(10), dp(10), dp(10), dp(10))
+        back.contentDescription = "Voltar"
         back.setOnClickListener { finish() }
-        col.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
+        topRow.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val topTitle = TextView(this)
+        topTitle.text = shown(openingName)
+        Gold.serif(topTitle, 20f, Gold.gold, true)
+        topTitle.maxLines = 1
+        topTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+        val ttlp = LinearLayout.LayoutParams(0, wrap, 1f)
+        ttlp.leftMargin = dp(4)
+        topRow.addView(topTitle, ttlp)
+        col.addView(topRow, LinearLayout.LayoutParams(match, wrap))
 
         // cartao: nome da linha, frase da ideia e situacao
         val card = LinearLayout(this)
@@ -162,15 +175,18 @@ class TrainActivity : Activity() {
         blp.topMargin = dp(12)
         col.addView(boardFrame, blp)
 
-        // interruptor "Mostrar seta"
+        // barra de baixo: "Mostrar seta" (liga/desliga) e "Recomeçar", lado a lado e do mesmo tamanho
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
         val swRow = LinearLayout(this)
         swRow.orientation = LinearLayout.HORIZONTAL
         swRow.gravity = Gravity.CENTER_VERTICAL
-        swRow.setPadding(dp(18), dp(10), dp(18), dp(10))
-        swRow.background = Gold.cardBg(this, 18f)
+        swRow.setPadding(dp(14), 0, dp(10), 0)
+        swRow.isClickable = true
+        swRow.background = Gold.outlineBg(this, 18f)
         val swTv = TextView(this)
         swTv.text = "Mostrar seta"
-        Gold.serif(swTv, 17f, Gold.gold, true)
+        Gold.serif(swTv, 15f, Gold.gold, true)
         swRow.addView(swTv, LinearLayout.LayoutParams(0, wrap, 1f))
         val sw = Switch(this)
         Gold.tintSwitch(sw)
@@ -181,11 +197,12 @@ class TrainActivity : Activity() {
             refresh()
         }
         swRow.addView(sw, LinearLayout.LayoutParams(wrap, wrap))
-        val wlp = LinearLayout.LayoutParams(match, wrap)
-        wlp.topMargin = dp(12)
-        col.addView(swRow, wlp)
+        swRow.setOnClickListener { sw.toggle() }
+        val wlp = LinearLayout.LayoutParams(0, dp(56), 1.2f)
+        wlp.rightMargin = dp(6)
+        bar.addView(swRow, wlp)
 
-        // botao "Recomecar treino"
+        // botao "Recomecar"
         val rb = LinearLayout(this)
         rb.orientation = LinearLayout.HORIZONTAL
         rb.gravity = Gravity.CENTER
@@ -196,14 +213,17 @@ class TrainActivity : Activity() {
         ric.setImageResource(R.drawable.ic_g_reload)
         rb.addView(ric, LinearLayout.LayoutParams(dp(24), dp(24)))
         val rtv = TextView(this)
-        rtv.text = "Recomeçar treino"
-        Gold.serif(rtv, 17f, Gold.gold, true)
-        rtv.setPadding(dp(10), 0, 0, 0)
+        rtv.text = "Recomeçar"
+        Gold.serif(rtv, 15f, Gold.gold, true)
+        rtv.setPadding(dp(8), 0, 0, 0)
         rb.addView(rtv, LinearLayout.LayoutParams(wrap, wrap))
         rb.setOnClickListener { restart() }
-        val rlp = LinearLayout.LayoutParams(match, dp(56))
-        rlp.topMargin = dp(12)
-        col.addView(rb, rlp)
+        val rlp = LinearLayout.LayoutParams(0, dp(56), 1f)
+        rlp.leftMargin = dp(6)
+        bar.addView(rb, rlp)
+        val barLp = LinearLayout.LayoutParams(match, wrap)
+        barLp.topMargin = dp(14)
+        col.addView(bar, barLp)
 
         @Suppress("DEPRECATION")
         root.setOnApplyWindowInsetsListener { _, ins ->

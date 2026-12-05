@@ -4,10 +4,13 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -175,38 +178,268 @@ object GameStore {
     }
 }
 
-/** Lista das partidas salvas (mais novas primeiro). */
+/** Lista das partidas salvas (mais novas primeiro). Historico e Analise usam a mesma lista, mas com visuais diferentes. */
 class GamesActivity : Activity() {
 
     private lateinit var box: LinearLayout
+    private var analise = false
+
+    private val cWin = Color.parseColor("#81B64C")
+    private val cLoss = Color.parseColor("#CA3431")
+    private val cDraw = Color.parseColor("#CFC6AE")
+    private val cOpen = Color.parseColor("#8A8A8A")
+    private val cGrave = Color.parseColor("#CA3431")
+    private val cErro = Color.parseColor("#E58F2A")
+    private val cImp = Color.parseColor("#F7C631")
+    private val match = ViewGroup.LayoutParams.MATCH_PARENT
+    private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+
+    private fun dp(v: Int): Int = ZUi.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val analise = intent.getBooleanExtra("analise", false)
-        val col = ZUi.screen(this, if (analise) "Análise de partidas" else "Histórico de partidas")
-        if (analise) {
-            ZUi.label(this, col, "A análise é feita dentro da partida: escolha uma partida abaixo e toque em \"Analisar partida\".", 15f)
-        }
+        analise = intent.getBooleanExtra("analise", false)
+        val col = ZUi.screenGold(
+            this,
+            if (analise) "Análise de partidas" else "Histórico de partidas",
+            if (analise) "Escolha uma partida para analisar ou ver a análise" else "Suas partidas contra o Stockfish"
+        )
         box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(box, LinearLayout.LayoutParams(match, wrap))
     }
 
     override fun onResume() {
         super.onResume()
         box.removeAllViews()
-        val list = GameStore.list(this)
+        val all = GameStore.list(this)
+        val list = if (analise) all.filter { it.moves.isNotEmpty() } else all
         if (list.isEmpty()) {
-            ZUi.label(this, box, "Nenhuma partida salva ainda. As partidas são salvas sozinhas, a cada lance.", 15f)
+            val c = LinearLayout(this)
+            c.orientation = LinearLayout.VERTICAL
+            c.setPadding(dp(18), dp(22), dp(18), dp(22))
+            c.background = Gold.cardBg(this, 20f)
+            line(c, "Nenhuma partida salva ainda", 18f, Gold.gold, true).gravity = Gravity.CENTER
+            val t = line(c, "As partidas são salvas sozinhas, a cada lance.", 14f, Gold.textSoft, false)
+            t.gravity = Gravity.CENTER
+            t.setPadding(0, dp(6), 0, 0)
+            box.addView(c, LinearLayout.LayoutParams(match, wrap))
             return
         }
+        if (analise) buildAnalise(list) else buildHistorico(list)
+    }
+
+    // ---------- pecas comuns ----------
+
+    private fun line(parent: LinearLayout, text: String, size: Float, color: Int, bold: Boolean): TextView {
+        val tv = TextView(this)
+        tv.text = text
+        Gold.serif(tv, size, color, bold)
+        parent.addView(tv, LinearLayout.LayoutParams(wrap, wrap))
+        return tv
+    }
+
+    // Cartao tocavel da lista (abre a partida)
+    private fun cardRow(s: GameStore.Saved): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(14), dp(14), dp(12), dp(14))
+        row.isClickable = true
+        row.background = Gold.outlineBg(this, 20f)
+        row.setOnClickListener {
+            startActivity(Intent(this, ReviewActivity::class.java).putExtra("id", s.id))
+        }
+        val lp = LinearLayout.LayoutParams(match, wrap)
+        lp.bottomMargin = dp(12)
+        box.addView(row, lp)
+        return row
+    }
+
+    private fun iconView(row: LinearLayout, res: Int) {
+        val ic = ImageView(this)
+        ic.setImageResource(res)
+        row.addView(ic, LinearLayout.LayoutParams(dp(40), dp(40)))
+    }
+
+    private fun textsColumn(row: LinearLayout): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        val lp = LinearLayout.LayoutParams(0, wrap, 1f)
+        lp.leftMargin = dp(14)
+        row.addView(c, lp)
+        return c
+    }
+
+    private fun chevron(row: LinearLayout) {
+        val ch = ImageView(this)
+        ch.setImageResource(R.drawable.ic_chevron)
+        val lp = LinearLayout.LayoutParams(dp(22), dp(22))
+        lp.leftMargin = dp(6)
+        row.addView(ch, lp)
+    }
+
+    // Caixa de resumo no topo da lista: varios numeros lado a lado
+    private fun statsCard(items: List<Triple<Int, String, Int>>) {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.HORIZONTAL
+        c.setPadding(dp(8), dp(14), dp(8), dp(14))
+        c.background = Gold.cardBg(this, 20f)
+        for (it2 in items) {
+            val b = LinearLayout(this)
+            b.orientation = LinearLayout.VERTICAL
+            b.gravity = Gravity.CENTER
+            val n = line(b, it2.first.toString(), 26f, it2.third, true)
+            n.gravity = Gravity.CENTER
+            val l = line(b, it2.second, 12f, Gold.textSoft, false)
+            l.gravity = Gravity.CENTER
+            c.addView(b, LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        val lp = LinearLayout.LayoutParams(match, wrap)
+        lp.bottomMargin = dp(16)
+        box.addView(c, lp)
+    }
+
+    private fun levelShort(s: GameStore.Saved): String = "Stockfish " + s.level.substringAfter(" - ")
+
+    private fun sideText(s: GameStore.Saved): String = if (s.humanWhite) "Brancas" else "Pretas"
+
+    // 1 = voce ganhou, -1 = voce perdeu, 0 = empate, 2 = nao terminada
+    private fun outcome(s: GameStore.Saved): Int {
+        val r = s.result
+        if (r.startsWith("Empate")) return 0
+        val i = r.indexOf("Vitória das ")
+        if (i >= 0) {
+            val whiteWon = r.substring(i + 12).startsWith("brancas")
+            return if (whiteWon == s.humanWhite) 1 else -1
+        }
+        return 2
+    }
+
+    private fun reasonOf(r: String): String = when {
+        r.startsWith("Xeque-mate") -> "Xeque-mate"
+        r.startsWith("Você desistiu") -> "Abandono"
+        r.contains("afogamento") -> "Afogamento"
+        r.contains("material insuficiente") -> "Material insuficiente"
+        r.contains("tripla") -> "Tripla repetição"
+        r.contains("50 lances") -> "Regra dos 50 lances"
+        else -> ""
+    }
+
+    // ---------- Historico: resultado de cada partida em destaque ----------
+
+    private fun buildHistorico(list: List<GameStore.Saved>) {
+        var wins = 0
+        var draws = 0
+        var losses = 0
         for (s in list) {
-            val you = if (s.humanWhite) "brancas" else "pretas"
-            val text = GameStore.dateText(s.id) + " · " + s.moves.size + " lances\n" +
-                "Você (" + you + ") × Stockfish " + s.level + "\n" + s.result
-            ZUi.button(this, box, R.drawable.ic_livro, text, 112) {
-                startActivity(Intent(this, ReviewActivity::class.java).putExtra("id", s.id))
+            when (outcome(s)) {
+                1 -> wins++
+                0 -> draws++
+                -1 -> losses++
             }
+        }
+        statsCard(
+            listOf(
+                Triple(list.size, "Partidas", Gold.gold),
+                Triple(wins, "Vitórias", cWin),
+                Triple(draws, "Empates", cDraw),
+                Triple(losses, "Derrotas", cLoss)
+            )
+        )
+        for (s in list) {
+            val o = outcome(s)
+            val word = when (o) {
+                1 -> "Vitória"
+                -1 -> "Derrota"
+                0 -> "Empate"
+                else -> "Não terminada"
+            }
+            val color = when (o) {
+                1 -> cWin
+                -1 -> cLoss
+                0 -> cDraw
+                else -> cOpen
+            }
+            val row = cardRow(s)
+            iconView(row, if (s.humanWhite) R.drawable.ic_g_crown_white else R.drawable.ic_g_crown_black)
+            val c = textsColumn(row)
+            line(c, word, 19f, color, true)
+            line(c, "vs " + levelShort(s), 15f, Gold.goldLight, false)
+            val reason = reasonOf(s.result)
+            line(c, sideText(s) + " · " + s.moves.size + " lances" + (if (reason.isEmpty()) "" else " · " + reason), 13f, Gold.textSoft, false)
+            line(c, GameStore.dateText(s.id), 12f, Gold.textSoft, false)
+            chevron(row)
+        }
+    }
+
+    // ---------- Analise: situacao da analise de cada partida ----------
+
+    private fun analysisOf(s: GameStore.Saved): GameStore.Analysis? {
+        val a = GameStore.loadAnalysis(this, s.id) ?: return null
+        return if (a.best.size == s.moves.size && a.loss.size == s.moves.size) a else null
+    }
+
+    private fun plural(n: Int, one: String, many: String): String = n.toString() + " " + (if (n == 1) one else many)
+
+    private fun buildAnalise(list: List<GameStore.Saved>) {
+        val results = HashMap<Long, GameStore.Analysis?>()
+        var done = 0
+        for (s in list) {
+            val a = analysisOf(s)
+            results[s.id] = a
+            if (a != null) done++
+        }
+        statsCard(
+            listOf(
+                Triple(list.size, "Partidas", Gold.gold),
+                Triple(done, "Analisadas", cWin),
+                Triple(list.size - done, "Sem análise", cOpen)
+            )
+        )
+        for (s in list) {
+            val a = results[s.id]
+            val row = cardRow(s)
+            iconView(row, if (a != null) R.drawable.ic_g_star else R.drawable.ic_g_search)
+            val c = textsColumn(row)
+            line(c, "vs " + levelShort(s) + " · " + sideText(s), 16f, Gold.gold, true)
+            line(c, GameStore.dateText(s.id) + " · " + s.moves.size + " lances", 12f, Gold.textSoft, false)
+            if (a == null) {
+                val t = line(c, "Ainda não analisada. Toque para analisar.", 13f, Gold.textSoft, false)
+                t.setPadding(0, dp(8), 0, 0)
+            } else {
+                // so os lances do jogador contam: mesmas faixas de erro da tela de rever partida
+                var g1 = 0
+                var g2 = 0
+                var g3 = 0
+                for (i in s.moves.indices) {
+                    if ((i % 2 == 0) != s.humanWhite) continue
+                    val loss = a.loss[i]
+                    if (loss >= 300) g1++ else if (loss >= 150) g2++ else if (loss >= 70) g3++
+                }
+                val pills = LinearLayout(this)
+                pills.orientation = LinearLayout.HORIZONTAL
+                fun addPill(text: String, color: Int) {
+                    val p = TextView(this)
+                    ZUi.pill(this, p, text, color)
+                    p.textSize = 11f
+                    p.setPadding(dp(7), dp(3), dp(7), dp(3))
+                    val lp = LinearLayout.LayoutParams(wrap, wrap)
+                    lp.rightMargin = dp(6)
+                    pills.addView(p, lp)
+                }
+                if (g1 + g2 + g3 == 0) {
+                    addPill("Sem erros", cWin)
+                } else {
+                    if (g1 > 0) addPill(plural(g1, "grave", "graves"), cGrave)
+                    if (g2 > 0) addPill(plural(g2, "erro", "erros"), cErro)
+                    if (g3 > 0) addPill(plural(g3, "imprecisão", "imprecisões"), cImp)
+                }
+                val plp = LinearLayout.LayoutParams(wrap, wrap)
+                plp.topMargin = dp(8)
+                c.addView(pills, plp)
+            }
+            chevron(row)
         }
     }
 }

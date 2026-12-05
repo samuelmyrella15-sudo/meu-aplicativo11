@@ -128,13 +128,37 @@ class TrainPickActivity : Activity() {
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        row.addView(sideTile(R.drawable.ic_g_crown_white, "Brancas", "Aberturas", "B"), tileParams())
-        row.addView(sideTile(R.drawable.ic_g_crown_black, "Pretas", "Defesas", "P"), tileParams())
+        row.addView(sideTile(R.drawable.ic_g_crown_white, "Brancas", "Aberturas · " + OpeningBook.trainOpenings("B").count(), "B"), tileParams())
+        row.addView(sideTile(R.drawable.ic_g_crown_black, "Pretas", "Defesas · " + OpeningBook.trainOpenings("P").count(), "P"), tileParams())
         col.addView(row, LinearLayout.LayoutParams(match, wrap))
+
+        // como funciona (preenche a tela e explica o treino)
+        val how = LinearLayout(this)
+        how.orientation = LinearLayout.VERTICAL
+        how.setPadding(dp(18), dp(16), dp(18), dp(16))
+        how.background = Gold.cardBg(this, 20f)
+        val ht = serifText("Como funciona", 18f, Gold.gold, true)
+        ht.gravity = Gravity.START
+        how.addView(ht, LinearLayout.LayoutParams(match, wrap))
+        val steps = arrayOf(
+            "1. Escolha o lado e a abertura que quer treinar.",
+            "2. Jogue os lances da teoria; o app joga o outro lado.",
+            "3. Uma seta dourada mostra o lance certo. Se você sair da teoria, o app avisa."
+        )
+        for (st in steps) {
+            val tv = serifText(st, 15f, Gold.textSoft, false)
+            tv.gravity = Gravity.START
+            val lp = LinearLayout.LayoutParams(match, wrap)
+            lp.topMargin = dp(10)
+            how.addView(tv, lp)
+        }
+        val hlp = LinearLayout.LayoutParams(match, wrap)
+        hlp.topMargin = dp(28)
+        col.addView(how, hlp)
     }
 
     private fun tileParams(): LinearLayout.LayoutParams {
-        val lp = LinearLayout.LayoutParams(0, dp(190), 1f)
+        val lp = LinearLayout.LayoutParams(0, dp(230), 1f)
         lp.leftMargin = dp(6)
         lp.rightMargin = dp(6)
         return lp
