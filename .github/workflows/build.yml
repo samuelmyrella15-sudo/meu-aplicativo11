@@ -1,0 +1,71 @@
+name: Gerar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Criar arquivos do projeto
+        run: |
+          mkdir -p app/src/main/java/com/setazumbi/app app/src/main/res/xml app/src/main/res/values app/src/main/res/drawable-nodpi app/src/main/res/drawable app/src/main/res/mipmap-mdpi app/src/main/res/mipmap-hdpi app/src/main/res/mipmap-xhdpi app/src/main/res/mipmap-xxhdpi app/src/main/res/mipmap-xxxhdpi
+          for f in app__*; do
+            dest="${f//__//}"
+            mkdir -p "$(dirname "$dest")"
+            cp "$f" "$dest"
+          done
+
+      - name: Compilar Stockfish (se falhar, o app usa o motor simples)
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          SF_REPO=https://github.com/official-stockfish/Stockfish.git
+          SF_TAG=sf_18
+          if ! git ls-remote --exit-code --tags "$SF_REPO" "refs/tags/$SF_TAG" > /dev/null; then
+            SF_TAG=$(git ls-remote --tags --refs "$SF_REPO" 'refs/tags/sf_*' | sed 's#.*refs/tags/##' | sort -V | tail -1)
+          fi
+          echo "Usando a tag $SF_TAG"
+          git clone --depth 1 --branch "$SF_TAG" "$SF_REPO" "$RUNNER_TEMP/Stockfish"
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK:-}}}"
+          echo "NDK em: $NDK"
+          export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          aarch64-linux-android21-clang++ --version
+          cd "$RUNNER_TEMP/Stockfish/src"
+          make net
+          make -j"$(nproc)" build ARCH=armv8 COMP=ndk
+          make strip ARCH=armv8 COMP=ndk || echo "strip falhou, seguindo sem strip"
+          file stockfish || true
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          ls -l "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.5
+
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+
+      - name: Publicar APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: APK ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
