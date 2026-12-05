@@ -415,7 +415,7 @@ class GamesActivity : Activity() {
                 for (i in s.moves.indices) {
                     if ((i % 2 == 0) != s.humanWhite) continue
                     val loss = a.loss[i]
-                    if (loss >= 300) g1++ else if (loss >= 150) g2++ else if (loss >= 70) g3++
+                    if (loss >= AvaliacaoLances.ERRO_GRAVE_DE) g1++ else if (loss >= AvaliacaoLances.ERRO_DE) g2++ else if (loss >= AvaliacaoLances.IMPRECISAO_DE) g3++
                 }
                 val pills = LinearLayout(this)
                 pills.orientation = LinearLayout.HORIZONTAL
@@ -458,6 +458,7 @@ class ReviewActivity : Activity() {
     private val poss = ArrayList<ChessPos>()
     private var idx = 0
     private var analysis: GameStore.Analysis? = null
+    private var cats: List<CategoriaLance> = emptyList() // categoria de cada lance, a mesma do fim de partida
     @Volatile private var cancelled = false
     private var analyzing = false
     private var ready = false
@@ -571,62 +572,38 @@ class ReviewActivity : Activity() {
 
     private fun isHuman(i: Int): Boolean = (i % 2 == 0) == game.humanWhite
 
-    private fun kind(loss: Int): String = when {
-        loss >= 300 -> "Erro grave"
-        loss >= 150 -> "Erro"
-        loss >= 70 -> "Imprecisão"
-        else -> ""
-    }
-
     private fun show(i: Int) {
         val old = idx
         idx = i.coerceIn(0, mv.size)
         board.reset()
         // Etapa 1: so o ultimo lance anima (e toca som), e so quando se avanca exatamente 1 lance
         for (k in 0 until idx) board.play(mv[k], ready && k == idx - 1 && idx == old + 1)
+        val an = analysis
+        val cat = if (an != null && idx > 0) cats.getOrNull(idx - 1) else null
         info.text = if (idx == 0) {
             "Posição inicial (0 de " + mv.size + ")"
         } else {
             val m = mv[idx - 1]
             var t = "Lance " + idx + " de " + mv.size + ": " + (if (idx % 2 == 1) "brancas " else "pretas ") + sq2(m)
-            val a = analysis
-            if (a != null) {
-                val loss = a.loss[idx - 1]
-                val kd = kind(loss)
-                t += if (kd.isEmpty()) "\nBom lance." else "\n" + kd + " (perdeu cerca de " + pawns(loss) + ").\nVermelha: lance jogado. Azul: melhor lance."
+            if (an != null && cat != null) {
+                t += "\n" + cat.nome
+                if (cat.ruim) t += " (perdeu cerca de " + pawns(an.loss[idx - 1]) + ").\nVermelha: lance jogado. Azul: melhor lance."
             }
             t
         }
-        // Etapa 3: lance errado = seta azul (melhor lance, da posicao ANTES do lance) e seta vermelha (lance jogado)
-        val an = analysis
-        if (an != null && idx > 0 && kind(an.loss[idx - 1]).isNotEmpty()) {
-            val arr = ArrayList<IntArray>()
-            val b = an.best[idx - 1]
-            val bf = uciSq(b, 0)
-            val bt = uciSq(b, 2)
-            if (bf >= 0 && bt >= 0) arr.add(intArrayOf(bf, bt, 1))
-            arr.add(intArrayOf(Chess.mFrom(mv[idx - 1]), Chess.mTo(mv[idx - 1]), 0))
-            board.setArrows(arr)
-        }
-        // Etapa 4: selo na peca que acabou de mover (loss >= 300 ??, >= 150 ?, >= 70 ?!, melhor lance !)
-        if (an != null && idx > 0) {
-            val bl = an.loss[idx - 1]
-            val bm = mv[idx - 1]
-            val bto = Chess.mTo(bm)
-            when {
-                bl >= 300 -> board.setBadge(bto, "??", 0xFFCA3431.toInt())
-                bl >= 150 -> board.setBadge(bto, "?", 0xFFE58F2A.toInt())
-                bl >= 70 -> board.setBadge(bto, "?!", 0xFFF7C631.toInt())
-                GameStore.uciOf(bm) == an.best[idx - 1] -> {
-                    if (!an.hasExtra) {
-                        board.setBadge(bto, "!", 0xFF81B64C.toInt())
-                    } else {
-                        val br = brilliance(an, idx - 1)
-                        if (br == 2) board.setBadge(bto, "!!", 0xFF1BACA6.toInt())
-                        else if (br == 1) board.setBadge(bto, "!", 0xFF81B64C.toInt())
-                    }
-                }
+        if (an != null && cat != null) {
+            // Etapa 3: lance errado = seta azul (melhor lance, da posicao ANTES do lance) e seta vermelha (lance jogado)
+            if (cat.ruim) {
+                val arr = ArrayList<IntArray>()
+                val b = an.best[idx - 1]
+                val bf = uciSq(b, 0)
+                val bt = uciSq(b, 2)
+                if (bf >= 0 && bt >= 0) arr.add(intArrayOf(bf, bt, 1))
+                arr.add(intArrayOf(Chess.mFrom(mv[idx - 1]), Chess.mTo(mv[idx - 1]), 0))
+                board.setArrows(arr)
             }
+            // simbolo da categoria em cima da peca que acabou de mover, em todos os lances
+            board.setSeal(Chess.mTo(mv[idx - 1]), cat)
         }
     }
 
@@ -645,23 +622,32 @@ class ReviewActivity : Activity() {
         resBox.removeAllViews()
         val a = analysis ?: return
         analyzeBtn.text = "Analisar de novo"
+        cats = try {
+            AvaliacaoLances.categorias(mv, poss, a)
+        } catch (e: Exception) {
+            emptyList()
+        }
         var g1 = 0
         var g2 = 0
         var g3 = 0
-        for (i in mv.indices) {
+        var g4 = 0
+        for (i in cats.indices) {
             if (!isHuman(i)) continue
-            val kd = kind(a.loss[i])
-            if (kd == "Erro grave") g1++ else if (kd == "Erro") g2++ else if (kd == "Imprecisão") g3++
+            when (cats[i]) {
+                CategoriaLance.ERRO_GRAVE -> g1++
+                CategoriaLance.ERRO -> g2++
+                CategoriaLance.IMPRECISAO -> g3++
+                CategoriaLance.CHANCE_PERDIDA -> g4++
+                else -> {}
+            }
         }
-        ZUi.label(this, resBox, "Seus lances: " + g1 + " erro(s) grave(s), " + g2 + " erro(s), " + g3 + " imprecisão(ões).\nToque num lance para vê-lo no tabuleiro." + (if (a.hasExtra) "" else "\nAnálise antiga: toque em \"Analisar de novo\" para ver também as jogadas brilhantes (!!)."), 14f)
+        ZUi.label(this, resBox, "Seus lances: " + g1 + " erro(s) grave(s), " + g2 + " erro(s), " + g4 + " chance(s) perdida(s), " + g3 + " imprecisão(ões).\nToque num lance para vê-lo no tabuleiro." + (if (a.hasExtra) "" else "\nAnálise antiga: toque em \"Analisar de novo\" para ver também as jogadas geniais (!)."), 14f)
         var any = false
-        for (i in mv.indices) {
-            val loss = a.loss[i]
-            val kd = kind(loss)
-            if (kd.isEmpty()) continue
+        for (i in cats.indices) {
+            if (!cats[i].ruim) continue
             any = true
             val who = if (isHuman(i)) "Você" else "Stockfish"
-            val text = "" + (i / 2 + 1) + (if (i % 2 == 0) ". " else "... ") + who + " " + sq2(mv[i]) + " — " + kd + " (-" + pawns(loss) + ")"
+            val text = "" + (i / 2 + 1) + (if (i % 2 == 0) ". " else "... ") + who + " " + sq2(mv[i]) + " — " + cats[i].nome + " (-" + pawns(a.loss[i]) + ")"
             ZUi.button(this, resBox, R.drawable.ic_livro, text, 64) {
                 show(i + 1)
                 scrollTop()
@@ -675,40 +661,6 @@ class ReviewActivity : Activity() {
         if (r.second.isEmpty()) return 0
         if (r.hasMate2) return if (r.mate2 > 0) 1000 else -1000
         return r.cp2.coerceIn(-1000, 1000)
-    }
-
-    // Etapa 5: material de um lado menos o do outro, em centipeoes (rei nao conta)
-    private fun matBal(p: ChessPos, side: Int): Int {
-        var s = 0
-        for (v in p.b) {
-            if (v == 0) continue
-            val t = if (v < 0) -v else v
-            val w = when (t) {
-                Chess.P -> 100
-                Chess.N -> 300
-                Chess.B -> 300
-                Chess.R -> 500
-                Chess.Q -> 900
-                else -> 0
-            }
-            s += if (v * side > 0) w else -w
-        }
-        return s
-    }
-
-    // Etapa 5: 0 = nada, 1 = ! (melhor lance e o 2o melhor era bem pior), 2 = !! (melhor lance que sacrificou material e a posicao continua boa)
-    private fun brilliance(a: GameStore.Analysis, i: Int): Int {
-        if (!a.hasExtra || i < 0 || i >= mv.size) return 0
-        if (GameStore.uciOf(mv[i]) != a.best[i]) return 0
-        val side = if (i % 2 == 0) 1 else -1
-        val note = a.score[i]
-        if (i + 2 < poss.size && note >= 0 && note < 500) {
-            val before = matBal(poss[i], side)
-            val after = matBal(poss[i + 2], side)
-            if (before - after >= 300) return 2
-        }
-        if (a.second[i].isNotEmpty() && a.score[i] - a.score2[i] >= 150) return 1
-        return 0
     }
 
     // Valor da posicao para quem joga, em centipeoes, limitado a +-1000 (mate vira +-1000)
@@ -741,6 +693,8 @@ class ReviewActivity : Activity() {
                 } else {
                     eng.setGameSkill(20)
                     eng.setHash(64)
+                    // setGameSkill deixa 1 linha so; candidates() volta para 2 linhas (o 2o melhor e usado no "Genial")
+                    eng.candidates(Chess.toFen(list[0]), 2, 30, { cancelled })
                     for (k in 0..n) {
                         if (cancelled) {
                             ok = false
