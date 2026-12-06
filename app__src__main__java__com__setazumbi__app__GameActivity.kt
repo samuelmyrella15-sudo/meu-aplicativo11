@@ -722,6 +722,45 @@ internal object FalasRobo {
     fun categoria(c: CategoriaLance): String = pick(categoriaLista(c))
 
     fun desfazer(): String = pick(desfazerLista)
+
+    // Etapa 10: frases do fim da partida (janela de fim de partida). Edite as listas a vontade.
+    private val fimVitoria = listOf(
+        "Parabéns, você jogou muito bem! Quero a revanche.",
+        "Boa partida! Dessa vez você levou a melhor.",
+        "Você venceu! Eu vou estudar mais para a próxima.",
+        "Que jogo! Você merece essa vitória.",
+        "Impressionante! Você me pegou de jeito.",
+        "Vitória sua! Aperto de mão (de robô) para você."
+    )
+    private val fimDerrota = listOf(
+        "Boa tentativa! Na próxima você consegue.",
+        "Foi uma boa partida. Quer a revanche?",
+        "Ganhei desta vez, mas foi bem disputado!",
+        "Não desanime, cada partida ensina algo novo.",
+        "Que tal ver a revisão e descobrir onde dava para melhorar?",
+        "Você jogou bem! Vamos de novo?"
+    )
+    private val fimEmpate = listOf(
+        "Partida equilibrada! Quer jogar de novo?",
+        "Empate justo. Vamos de novo?",
+        "Nenhum de nós cedeu. Quero a revanche!",
+        "Ficou tudo igual desta vez. Jogamos outra?",
+        "Empate! Dois jogadores muito bem combinados."
+    )
+    private val fimAbandono = listOf(
+        "Desistir às vezes faz parte. Vamos tentar de novo?",
+        "Tudo bem! Na próxima a gente joga até o fim.",
+        "Sem problemas. Quer uma revanche?",
+        "Uma partida difícil, né? Vamos tentar outra."
+    )
+
+    // kind: 1 = voce venceu, -1 = voce perdeu, 0 = empate. motivo = o texto de resultReason (ex.: "por Abandono")
+    fun fim(kind: Int, motivo: String): String = when {
+        motivo == "por Abandono" -> pick(fimAbandono)
+        kind > 0 -> pick(fimVitoria)
+        kind < 0 -> pick(fimDerrota)
+        else -> pick(fimEmpate)
+    }
 }
 
 // Etapa 5: lista vertical dos bots. Voce arrasta para cima/baixo e ela encaixa no bot do centro (igual ao Brilliant).
@@ -2296,12 +2335,23 @@ class GameActivity : Activity() {
             holder.addView(card, LinearLayout.LayoutParams(cardW, wrap))
             d.setContentView(root)
 
+            // Etapa 10: robo jogando (robo_jogando.png em drawable-nodpi) no topo do quadro; sem a imagem, usa o emoji de antes
+            val bigId = resources.getIdentifier("robo_jogando", "drawable", packageName)
+            if (bigId != 0) {
+                val big = ImageView(this)
+                big.setImageResource(bigId)
+                big.scaleType = ImageView.ScaleType.FIT_CENTER
+                val bgp = LinearLayout.LayoutParams(match, dp(150))
+                bgp.topMargin = dp(20)
+                card.addView(big, bgp)
+            }
+
             // cabecalho: resultado, motivo e X
             val head = FrameLayout(this)
             val titleBox = LinearLayout(this)
             titleBox.orientation = LinearLayout.VERTICAL
             titleBox.gravity = Gravity.CENTER_HORIZONTAL
-            titleBox.setPadding(dp(44), dp(26), dp(44), dp(18))
+            titleBox.setPadding(dp(44), if (bigId != 0) dp(8) else dp(26), dp(44), dp(18))
             val title = txt(
                 if (resultKind > 0) "Você venceu!" else if (resultKind < 0) "Você perdeu" else "Empate",
                 30f, cream, false
@@ -2338,29 +2388,25 @@ class GameActivity : Activity() {
             val botRow = LinearLayout(this)
             botRow.orientation = LinearLayout.HORIZONTAL
             botRow.gravity = Gravity.CENTER_VERTICAL
-            val av = txt("\uD83E\uDD16", 28f, Color.WHITE, false)
-            av.gravity = Gravity.CENTER
-            val ab = GradientDrawable()
-            ab.shape = GradientDrawable.OVAL
-            ab.setColor(Color.parseColor("#1E88E5"))
-            av.background = ab
-            botRow.addView(av, LinearLayout.LayoutParams(dp(64), dp(64)))
-            val msgs = if (resultReason == "por Abandono") {
-                arrayOf("Desistir às vezes faz parte. Vamos tentar de novo?", "Tudo bem! Na próxima a gente joga até o fim.")
-            } else if (resultKind > 0) {
-                arrayOf("Parabéns, você jogou muito bem! Quero a revanche.", "Boa partida! Dessa vez você levou a melhor.")
-            } else if (resultKind < 0) {
-                arrayOf("Boa tentativa! Na próxima você consegue.", "Foi uma boa partida. Quer a revanche?")
-            } else {
-                arrayOf("Partida equilibrada! Quer jogar de novo?", "Empate justo. Vamos de novo?")
+            if (bigId == 0) {
+                val av = txt("\uD83E\uDD16", 28f, Color.WHITE, false)
+                av.gravity = Gravity.CENTER
+                val ab = GradientDrawable()
+                ab.shape = GradientDrawable.OVAL
+                ab.setColor(Color.parseColor("#1E88E5"))
+                av.background = ab
+                botRow.addView(av, LinearLayout.LayoutParams(dp(64), dp(64)))
             }
-            val bubble = txt(msgs[kotlin.random.Random.nextInt(msgs.size)], 15f, Color.parseColor("#EDEDED"), false)
+            val fala = FalasRobo.fim(resultKind, resultReason)
+            falar(fala) // o balao de cima do tabuleiro fica com a mesma frase
+            val bubble = txt(fala, 15f, Color.parseColor("#EDEDED"), false)
+            bubble.gravity = Gravity.CENTER
             bubble.setPadding(dp(16), dp(12), dp(16), dp(12))
             val bb = pill(Color.parseColor("#1C1C1C"), 18)
             bb.setStroke(dp(1), Color.parseColor("#3C3C3C"))
             bubble.background = bb
             val bl = LinearLayout.LayoutParams(0, wrap, 1f)
-            bl.leftMargin = dp(12)
+            bl.leftMargin = if (bigId != 0) 0 else dp(12)
             botRow.addView(bubble, bl)
             body.addView(botRow, LinearLayout.LayoutParams(match, wrap))
 
