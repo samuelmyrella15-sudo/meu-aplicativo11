@@ -1111,6 +1111,15 @@ class GameActivity : Activity() {
     private val plyViews = ArrayList<TextView>()
     private lateinit var moveScroll: HorizontalScrollView
     private lateinit var moveRow: LinearLayout
+    // Etapa 9: faixa de lances DURANTE a partida (so para ver; o tabuleiro fica travado enquanto voce olha)
+    private var peekIdx = -1 // -1 = posicao atual; k >= 0 = vendo a posicao depois de k lances
+    private lateinit var stripBox: LinearLayout
+    private lateinit var stripScroll: HorizontalScrollView
+    private lateinit var stripRow: LinearLayout
+    private lateinit var stripPrev: TextView
+    private lateinit var stripNext: TextView
+    private val stripSan = ArrayList<String>()
+    private val stripViews = ArrayList<TextView>()
     private lateinit var normalBar: LinearLayout
     private lateinit var reviewBar: LinearLayout
     private lateinit var bRvBack: BarBtn
@@ -1229,6 +1238,29 @@ class GameActivity : Activity() {
         // Voce embaixo do tabuleiro
         userName = TextView(this)
         root.addView(playerRow("\u265E", Color.parseColor("#6A1B9A"), userName))
+
+        // Etapa 9: faixa de lances  ‹ 1. e4 h6 ›  embaixo do tabuleiro
+        stripBox = LinearLayout(this)
+        stripBox.orientation = LinearLayout.HORIZONTAL
+        stripBox.gravity = Gravity.CENTER_VERTICAL
+        stripBox.setBackgroundColor(Color.parseColor("#1A1A1A"))
+        stripPrev = txt("\u2039", 28f, Color.WHITE, true)
+        stripPrev.gravity = Gravity.CENTER
+        stripPrev.setOnClickListener { peekStep(-1) }
+        stripBox.addView(stripPrev, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
+        stripScroll = HorizontalScrollView(this)
+        stripScroll.isHorizontalScrollBarEnabled = false
+        stripRow = LinearLayout(this)
+        stripRow.orientation = LinearLayout.HORIZONTAL
+        stripRow.gravity = Gravity.CENTER_VERTICAL
+        stripScroll.addView(stripRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        stripBox.addView(stripScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        stripNext = txt("\u203A", 28f, Color.WHITE, true)
+        stripNext.gravity = Gravity.CENTER
+        stripNext.setOnClickListener { peekStep(1) }
+        stripBox.addView(stripNext, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(stripBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+        stripSync()
 
         status = TextView(this)
         status.setTextColor(Color.parseColor("#9A9A9A"))
@@ -1432,7 +1464,7 @@ class GameActivity : Activity() {
             setOn(bResign, false)
             return
         }
-        setOn(bHint, !over && !hinting && board.pos.side == humanSide())
+        setOn(bHint, !over && !hinting && peekIdx < 0 && board.pos.side == humanSide())
         setOn(bUndo, canUndo())
         if (over) {
             bResign.icon.setImageResource(R.drawable.ic_b_nova)
@@ -1844,7 +1876,7 @@ class GameActivity : Activity() {
     // ---------------- Dica ----------------
 
     private fun hint() {
-        if (over || hinting || board.pos.side != humanSide()) return
+        if (over || hinting || peekIdx >= 0 || board.pos.side != humanSide()) return
         val p = board.pos
         val fen = Chess.toFen(p)
         val myGen = gen
@@ -1920,6 +1952,7 @@ class GameActivity : Activity() {
         if (over) return
         val k = undoTarget()
         if (k < 0) return
+        peekIdx = -1
         gen++
         hinting = false
         verdictText = ""
@@ -1943,6 +1976,7 @@ class GameActivity : Activity() {
         } else {
             saveGame()
         }
+        stripSync()
         refreshStatus()
         falar(FalasRobo.desfazer())
     }
@@ -1998,6 +2032,7 @@ class GameActivity : Activity() {
             resultReason = "pela Regra dos 50 Lances"
         }
         if (over) gen++
+        stripSync()
         saveGame()
     }
 
@@ -2523,6 +2558,104 @@ class GameActivity : Activity() {
         return s
     }
 
+    // ---------------- Etapa 9: faixa de lances durante a partida ----------------
+
+    // Refaz a faixa a partir da lista de lances (chamada depois de cada lance, desfazer e nova partida)
+    private fun stripSync() {
+        if (!::stripRow.isInitialized) return
+        while (stripSan.size > moves.size) stripSan.removeAt(stripSan.size - 1)
+        while (stripSan.size < moves.size && positions.size > stripSan.size) {
+            stripSan.add(sanOf(positions[stripSan.size], moves[stripSan.size]))
+        }
+        if (peekIdx > moves.size) peekIdx = -1
+        stripRow.removeAllViews()
+        stripViews.clear()
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        for (i in stripSan.indices) {
+            if (i % 2 == 0) {
+                val num = txt("" + (i / 2 + 1) + ".", 14f, Color.parseColor("#8A8A8A"), false)
+                num.setPadding(dp(8), 0, dp(4), 0)
+                stripRow.addView(num, LinearLayout.LayoutParams(wrap, wrap))
+            }
+            val tv = txt(stripSan[i], 15f, Color.parseColor("#BDBDBD"), true)
+            tv.setPadding(dp(8), dp(4), dp(8), dp(4))
+            val target = i + 1
+            tv.setOnClickListener { peekTo(target, false) }
+            stripRow.addView(tv, LinearLayout.LayoutParams(wrap, wrap))
+            stripViews.add(tv)
+        }
+        stripBox.visibility = if (over || !started) View.INVISIBLE else View.VISIBLE
+        stripPaint()
+    }
+
+    // Destaque do lance mostrado, setas ligadas/desligadas e rolagem da faixa
+    private fun stripPaint() {
+        if (!::stripRow.isInitialized) return
+        val k = if (peekIdx < 0) moves.size else peekIdx
+        for (i in stripViews.indices) {
+            val sel = (i + 1 == k)
+            stripViews[i].background = if (sel) pill(Color.parseColor("#5A5A5A"), 6) else null
+            stripViews[i].setTextColor(if (sel) Color.WHITE else Color.parseColor("#BDBDBD"))
+        }
+        val canPrev = started && !over && k > 0
+        val canNext = started && !over && peekIdx >= 0
+        stripPrev.alpha = if (canPrev) 1f else 0.3f
+        stripNext.alpha = if (canNext) 1f else 0.3f
+        if (k >= 1 && k <= stripViews.size) {
+            val v = stripViews[k - 1]
+            stripScroll.post { stripScroll.smoothScrollTo(maxOf(0, v.left - stripScroll.width / 2 + v.width / 2), 0) }
+        } else {
+            stripScroll.post { stripScroll.scrollTo(0, 0) }
+        }
+    }
+
+    private fun peekStep(d: Int) {
+        val cur = if (peekIdx < 0) moves.size else peekIdx
+        peekTo(cur + d, d == 1)
+    }
+
+    // Mostra a posicao depois de k lances. Chegando no ultimo lance, volta para a posicao atual da partida.
+    private fun peekTo(k0: Int, animate: Boolean) {
+        if (over || !started || reviewing || board.animating) return
+        if (positions.size != moves.size + 1) return
+        val k = k0.coerceIn(0, moves.size)
+        val prev = if (peekIdx < 0) moves.size else peekIdx
+        if (k == prev) return
+        peekIdx = if (k >= moves.size) -1 else k
+        if (animate && k == prev + 1 && k >= 1) {
+            board.stepForward(positions[k], moves[k - 1])
+        } else {
+            var lf = -1
+            var lt = -1
+            if (k > 0) {
+                lf = Chess.mFrom(moves[k - 1])
+                lt = Chess.mTo(moves[k - 1])
+            }
+            board.restore(positions[k], lf, lt)
+        }
+        board.locked = peekIdx >= 0 || board.pos.side != humanSide()
+        refreshStatus()
+        stripPaint()
+    }
+
+    // Sai do "vendo lance antigo" sem som: volta o tabuleiro para a posicao atual da partida
+    private fun exitPeek() {
+        if (peekIdx < 0) return
+        peekIdx = -1
+        val k = moves.size
+        if (positions.size == k + 1) {
+            var lf = -1
+            var lt = -1
+            if (k > 0) {
+                lf = Chess.mFrom(moves[k - 1])
+                lt = Chess.mTo(moves[k - 1])
+            }
+            board.restore(positions[k], lf, lt)
+            board.locked = over || board.pos.side != humanSide()
+        }
+        stripPaint()
+    }
+
     // Entra na revisao: lista de lances no topo, barra com Voltar/Avancar, tabuleiro na posicao final
     private fun enterReview() {
         if (reviewing || destroyed || isFinishing || !over || moves.isEmpty()) return
@@ -2625,8 +2758,10 @@ class GameActivity : Activity() {
     }
 
     private fun resign() {
+        exitPeek()
         gen++
         over = true
+        stripSync()
         board.locked = true
         board.marcarAbandono(humanSide())
         Sounds.play(Sounds.END)
@@ -2648,6 +2783,8 @@ class GameActivity : Activity() {
         gen++
         endToken++
         exitReview()
+        peekIdx = -1
+        stripSan.clear()
         endAnalysis = null
         try {
             endDlg?.dismiss()
@@ -2676,6 +2813,7 @@ class GameActivity : Activity() {
         positions.add(prevPos)
         halfHist.add(0)
         keys.add(posKey(prevPos))
+        stripSync()
         board.locked = board.pos.side != humanSide()
         refreshButtons()
         refreshStatus()
@@ -2712,6 +2850,7 @@ class GameActivity : Activity() {
                                 board.postDelayed({ go() }, 40L)
                                 return
                             }
+                            exitPeek() // se voce estava vendo um lance antigo, volta ao atual antes de o bot jogar
                             if (mv == 0) {
                                 val t = IntArray(256)
                                 val n = Chess.legal(board.pos, t)
@@ -2848,6 +2987,8 @@ class GameActivity : Activity() {
             "Escolha o adversário e toque em Jogar"
         } else if (over) {
             resultText
+        } else if (peekIdx >= 0) {
+            "Revendo a partida: lance " + peekIdx + " de " + moves.size + " (toque em › para voltar)"
         } else if (p.side != humanSide()) {
             "Stockfish está pensando…" + (if (check) " (xeque!)" else "")
         } else {
