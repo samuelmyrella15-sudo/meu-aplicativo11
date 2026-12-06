@@ -1837,6 +1837,7 @@ class GameActivity : Activity() {
             val best = Array(n + 1) { "" }
             val second = Array(n + 1) { "" }
             val score2 = IntArray(n + 1)
+            val mates = IntArray(n + 1)
             try {
                 val e = engine ?: StockfishEngine(applicationContext).also {
                     engine = it
@@ -1870,6 +1871,7 @@ class GameActivity : Activity() {
                             break
                         }
                         score[k] = evalValue(r)
+                        mates[k] = if (r.hasMate) r.mate.toInt() else 0
                         best[k] = r.best
                         second[k] = r.second
                         score2[k] = evalValue2(r)
@@ -1895,7 +1897,9 @@ class GameActivity : Activity() {
                     ll.add(if (played[i] == best[i]) 0 else maxOf(0, score[i] + score[i + 1]))
                 }
                 for (k in 0..n) sc.add(score[k])
-                val an = GameStore.Analysis(bl, ll, sl, sc, s2)
+                val ml = ArrayList<Int>()
+                for (k in 0..n) ml.add(mates[k])
+                val an = GameStore.Analysis(bl, ll, sl, sc, s2, ml)
                 GameStore.saveAnalysis(applicationContext, id, an)
                 AnaliseAndamento.terminar(id, 2)
                 // Etapa 3: resumo dos seus lances (se algo falhar aqui, o resumo fica vazio e a revisao continua funcionando)

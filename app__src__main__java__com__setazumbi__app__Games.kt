@@ -102,9 +102,12 @@ object GameStore {
         val loss: List<Int>,
         val second: List<String> = emptyList(),
         val score: List<Int> = emptyList(),
-        val score2: List<Int> = emptyList()
+        val score2: List<Int> = emptyList(),
+        // Etapa 7: em quantos lances sai o mate em cada posicao (visto de quem joga: + = quem joga da o mate, - = quem joga leva o mate, 0 = sem mate)
+        val mates: List<Int> = emptyList()
     ) {
         val hasExtra: Boolean get() = second.size == best.size && score.size == best.size + 1 && score2.size == best.size
+        val hasMates: Boolean get() = mates.size == best.size + 1
     }
 
     fun saveAnalysis(ctx: Context, id: Long, a: Analysis) {
@@ -126,6 +129,11 @@ object GameStore {
                 o.put("second", js)
                 o.put("score", jc)
                 o.put("score2", jc2)
+            }
+            if (a.hasMates) {
+                val jm = JSONArray()
+                for (v in a.mates) jm.put(v)
+                o.put("mates", jm)
             }
             File(dir(ctx), "a_" + id + ".json").writeText(o.toString())
         } catch (e: Exception) {
@@ -154,7 +162,12 @@ object GameStore {
                 for (i in 0 until jc.length()) sc.add(jc.getInt(i))
                 for (i in 0 until jc2.length()) sc2.add(jc2.getInt(i))
             }
-            Analysis(best, loss, sec, sc, sc2)
+            val ml = ArrayList<Int>()
+            val jm = o.optJSONArray("mates")
+            if (jm != null) {
+                for (i in 0 until jm.length()) ml.add(jm.getInt(i))
+            }
+            Analysis(best, loss, sec, sc, sc2, ml)
         } catch (e: Exception) {
             null
         }
@@ -483,7 +496,10 @@ object AnaliseAndamento {
 internal fun fracVantagem(cp: Int): Float = (0.5 + 0.5 * Math.tanh(cp.coerceIn(-1000, 1000) / 350.0)).toFloat()
 
 // Texto da vantagem: +1,2 = brancas melhor; -0,8 = pretas melhor. 1000 pode ser mate ou 10 peoes ou mais.
-internal fun textoVantagem(cp: Int): String {
+// Etapa 7: mate != 0 mostra "#N" (brancas dao mate em N lances) ou "-#N" (pretas dao mate em N lances), como no Chess.com.
+internal fun textoVantagem(cp: Int, mate: Int = 0): String {
+    if (mate > 0) return "#" + mate
+    if (mate < 0) return "-#" + (-mate)
     if (cp >= 1000) return "+10 ou mais"
     if (cp <= -1000) return "-10 ou mais"
     val dec = (abs(cp) + 5) / 10
@@ -499,9 +515,14 @@ internal class MedidorVantagem(ctx: Context) : View(ctx) {
     private val d = ctx.resources.displayMetrics.density
     private var cp = 0
 
-    fun setValue(v: Int) {
+    private var texto = ""
+
+    // mate = lances ate o mate (positivo = brancas dao mate, negativo = pretas dao mate, 0 = sem mate).
+    // fim = resultado quando o mate ja esta no tabuleiro ("1-0" ou "0-1"); vazio = nao usa.
+    fun setValue(v: Int, mate: Int = 0, fim: String = "") {
         cp = v.coerceIn(-1000, 1000)
-        contentDescription = "Vantagem: " + textoVantagem(cp)
+        texto = if (fim.isNotEmpty()) fim else textoVantagem(cp, mate)
+        contentDescription = "Vantagem: " + texto
         invalidate()
     }
 
@@ -532,7 +553,7 @@ internal class MedidorVantagem(ctx: Context) : View(ctx) {
         paint.style = Paint.Style.FILL
         paint.typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         paint.textSize = h * 0.5f
-        val t = textoVantagem(cp)
+        val t = texto
         val ty = h / 2f - (paint.descent() + paint.ascent()) / 2f
         if (cp >= 0) {
             paint.color = 0xFF1A1405.toInt()
@@ -669,15 +690,14 @@ class ReviewActivity : Activity() {
     private var analyzing = false
     private var ready = false
 
-    // Etapa 4: grafico, medidor e lista de erros
+    // Etapa 4: grafico e medidor de vantagem
     private lateinit var graph: GraficoVantagem
     private lateinit var graphHint: TextView
     private lateinit var meter: MedidorVantagem
-    private lateinit var rowsBox: LinearLayout
-    private val rowMoves = ArrayList<Int>()
-    private val rowViews = ArrayList<LinearLayout>()
+    private lateinit var infoCat: TextView
+    private var infoCatCor = 0
     private var whiteVals: IntArray? = null // vantagem das brancas em cada posicao (positivo = brancas melhor)
-    private var onlyMine = false
+    private var whiteMates: IntArray? = null // Etapa 7: lances ate o mate em cada posicao (positivo = brancas dao mate, negativo = pretas dao mate)
 
     private fun dp(v: Int): Int = ZUi.dp(this, v)
 
@@ -706,7 +726,26 @@ class ReviewActivity : Activity() {
         val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
         val white = if (g.humanWhite) "Você" else "Stockfish"
         val black = if (g.humanWhite) "Stockfish" else "Você"
-        ZUi.label(this, col, GameStore.dateText(g.id) + "\nBrancas: " + white + " · Pretas: " + black + "\nStockfish " + g.level + "\n" + g.result, 13f)
+        // Etapa 7: dados da partida num cartao so
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.VERTICAL
+        head.background = Gold.cardBg(this, 16f)
+        head.setPadding(dp(16), dp(12), dp(16), dp(12))
+        val h1 = TextView(this)
+        h1.text = g.result
+        Gold.serif(h1, 17f, Gold.gold, true)
+        val h2 = TextView(this)
+        h2.text = "Brancas: " + white + " · Pretas: " + black
+        Gold.serif(h2, 14f, Gold.goldLight, false)
+        val h3 = TextView(this)
+        h3.text = "Stockfish " + g.level + " · " + GameStore.dateText(g.id)
+        Gold.serif(h3, 13f, Gold.textSoft, false)
+        head.addView(h1)
+        head.addView(h2)
+        head.addView(h3)
+        val hlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        hlp.bottomMargin = dp(12)
+        col.addView(head, hlp)
 
         // Etapa 4: grafico de vantagem no topo (toque ou arraste para ir ao lance) e medidor de vantagem em cima do tabuleiro
         graph = GraficoVantagem(this)
@@ -730,6 +769,8 @@ class ReviewActivity : Activity() {
         col.addView(board, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         info = ZUi.label(this, col, "", 16f)
+        infoCat = ZUi.label(this, col, "", 15f)
+        infoCatCor = infoCat.currentTextColor
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
@@ -768,14 +809,6 @@ class ReviewActivity : Activity() {
         resBox.orientation = LinearLayout.VERTICAL
         col.addView(resBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val sb = StringBuilder()
-        for (k in mv.indices) {
-            if (k % 2 == 0) sb.append(k / 2 + 1).append(". ")
-            sb.append(sq2(mv[k])).append("  ")
-            if (k % 2 == 1) sb.append("\n")
-        }
-        ZUi.label(this, col, sb.toString(), 14f)
-
         ZUi.button(this, col, R.drawable.ic_config, "Apagar esta partida", 56) {
             AlertDialog.Builder(this)
                 .setTitle("Apagar esta partida?")
@@ -787,7 +820,7 @@ class ReviewActivity : Activity() {
                 .show()
         }
         renderAnalysis()
-        show(mv.size)
+        show(0)
         ready = true
         // Veio do fim da partida e a analise ainda esta rodando la: continua rodando, e aqui aparece a barra de porcentagem
         if (analysis == null && AnaliseAndamento.id == id && AnaliseAndamento.estado == 1) {
@@ -866,13 +899,18 @@ class ReviewActivity : Activity() {
         info.text = if (idx == 0) {
             "Posição inicial (0 de " + mv.size + ")"
         } else {
-            val m = mv[idx - 1]
-            var t = "Lance " + idx + " de " + mv.size + ": " + (if (idx % 2 == 1) "brancas " else "pretas ") + sq2(m)
-            if (an != null && cat != null) {
-                t += "\n" + cat.nome
-                if (cat.ruim) t += " (perdeu cerca de " + pawns(an.loss[idx - 1]) + ").\nVermelha: lance jogado. Azul: melhor lance."
-            }
-            t
+            "Lance " + idx + " de " + mv.size + ": " + (if (idx % 2 == 1) "brancas " else "pretas ") + sq2(mv[idx - 1])
+        }
+        if (an != null && cat != null && idx > 0) {
+            var t = cat.nome
+            if (cat.ruim) t += " (perdeu cerca de " + pawns(an.loss[idx - 1]) + ").\nVermelha: lance jogado. Azul: melhor lance."
+            infoCat.text = t
+            infoCat.setTextColor(cat.cor)
+            infoCat.visibility = View.VISIBLE
+        } else {
+            infoCat.text = ""
+            infoCat.setTextColor(infoCatCor)
+            infoCat.visibility = View.GONE
         }
         if (an != null && cat != null) {
             // Etapa 3: lance errado = seta azul (melhor lance, da posicao ANTES do lance) e seta vermelha (lance jogado)
@@ -895,45 +933,17 @@ class ReviewActivity : Activity() {
     private fun updateViz() {
         graph.atual = idx
         val v = whiteVals
-        if (v != null && idx < v.size) meter.setValue(v[idx])
-        paintRows()
-    }
-
-    private fun linhaBg(sel: Boolean): StateListDrawable {
-        val dd = resources.displayMetrics.density
-        fun shape(fill: Int, stroke: Int): GradientDrawable {
-            val g = GradientDrawable()
-            g.shape = GradientDrawable.RECTANGLE
-            g.cornerRadius = 16f * dd
-            g.setColor(fill)
-            g.setStroke((1.5f * dd).toInt(), stroke)
-            return g
-        }
-        val s = StateListDrawable()
-        s.addState(intArrayOf(android.R.attr.state_pressed), shape(Gold.pressedFill, Gold.goldLight))
-        s.addState(intArrayOf(), if (sel) shape(Gold.pressedFill, Gold.goldLight) else shape(Gold.buttonFill, Gold.border))
-        return s
-    }
-
-    private fun paintRows() {
-        for (j in rowViews.indices) rowViews[j].background = linhaBg(rowMoves[j] == idx - 1)
-    }
-
-    private fun scrollTop() {
-        var v: View? = col
-        while (v != null) {
-            if (v is ScrollView) {
-                v.smoothScrollTo(0, 0)
-                return
-            }
-            v = v.parent as? View
+        if (v != null && idx < v.size) {
+            // mate ja no tabuleiro (fim da partida): mostra o resultado; antes disso, #N lances para o mate
+            var fim = ""
+            val pp = poss[idx]
+            if (idx == mv.size && Chess.legal(pp, IntArray(256)) == 0 && Chess.inCheck(pp)) fim = if (pp.side > 0) "0-1" else "1-0"
+            meter.setValue(v[idx], whiteMates?.getOrNull(idx) ?: 0, fim)
         }
     }
 
     private fun renderAnalysis() {
         resBox.removeAllViews()
-        rowViews.clear()
-        rowMoves.clear()
         val a = analysis ?: return
         analyzeBtn.text = "Analisar de novo"
         cats = try {
@@ -948,125 +958,16 @@ class ReviewActivity : Activity() {
             null
         }
         whiteVals = wv
+        whiteMates = if (wv != null && a.hasMates) IntArray(mv.size + 1) { k -> if (poss[k].side > 0) a.mates[k] else -a.mates[k] } else null
         graph.setData(wv, cats)
         graph.visibility = if (wv != null) View.VISIBLE else View.GONE
         meter.visibility = if (wv != null) View.VISIBLE else View.GONE
         graphHint.text = if (wv != null) {
-            "Parte clara: vantagem das brancas. Toque ou arraste no gráfico para ir ao lance. Pontos coloridos: erros e jogadas especiais."
+            "Toque ou arraste no gráfico para ir ao lance."
         } else {
             "Análise antiga: toque em \"Analisar de novo\" para ver o gráfico, o medidor de vantagem e as jogadas geniais (!)."
         }
 
-        // Resumo dos SEUS lances em etiquetas coloridas
-        val meus = cats.filterIndexed { i, _ -> isHuman(i) }
-        val resumo = ArrayList<Pair<CategoriaLance, Int>>()
-        for (c in listOf(CategoriaLance.BRILHANTE, CategoriaLance.GENIAL, CategoriaLance.ERRO_GRAVE, CategoriaLance.ERRO, CategoriaLance.CHANCE_PERDIDA, CategoriaLance.IMPRECISAO)) {
-            val n = meus.count { it == c }
-            if (n > 0) resumo.add(Pair(c, n))
-        }
-        ZUi.label(this, resBox, "Seus lances", 16f)
-        if (resumo.isEmpty()) {
-            ZUi.label(this, resBox, "Nenhum erro nem jogada especial nos seus lances.", 13f)
-        } else {
-            addPills(resBox, resumo)
-        }
-
-        // Lista de erros (toque num lance para vê-lo no tabuleiro)
-        val h = ZUi.label(this, resBox, "Erros da partida", 16f)
-        h.setPadding(dp(4), dp(16), dp(4), dp(8))
-        ZUi.chips(this, resBox, listOf("Todos os erros", "Só os meus"), if (onlyMine) 1 else 0, 2) {
-            onlyMine = it == 1
-            renderRows()
-        }
-        rowsBox = LinearLayout(this)
-        rowsBox.orientation = LinearLayout.VERTICAL
-        val rlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        rlp.topMargin = dp(12)
-        resBox.addView(rowsBox, rlp)
-        renderRows()
-    }
-
-    // Etiquetas coloridas, 2 por linha
-    private fun addPills(parent: LinearLayout, items: List<Pair<CategoriaLance, Int>>) {
-        var row: LinearLayout? = null
-        for (i in items.indices) {
-            if (i % 2 == 0) {
-                row = LinearLayout(this)
-                row.orientation = LinearLayout.HORIZONTAL
-                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                if (i > 0) lp.topMargin = dp(8)
-                parent.addView(row, lp)
-            }
-            val tv = TextView(this)
-            ZUi.pill(this, tv, items[i].first.nome + " · " + items[i].second, items[i].first.cor)
-            val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            plp.rightMargin = dp(8)
-            row!!.addView(tv, plp)
-        }
-    }
-
-    // (Re)monta os botoes dos erros, de acordo com o filtro "Todos os erros" / "Só os meus"
-    private fun renderRows() {
-        val a = analysis ?: return
-        rowsBox.removeAllViews()
-        rowViews.clear()
-        rowMoves.clear()
-        var any = false
-        for (i in cats.indices) {
-            if (!cats[i].ruim) continue
-            if (onlyMine && !isHuman(i)) continue
-            any = true
-            addRow(i, a)
-        }
-        if (!any) ZUi.label(this, rowsBox, if (onlyMine) "Nenhum erro nos seus lances." else "Nenhum lance errado encontrado.", 14f)
-        paintRows()
-    }
-
-    // Um botao de erro: simbolo da categoria, nome, quem jogou e qual lance, melhor lance e quanto perdeu
-    private fun addRow(i: Int, a: GameStore.Analysis) {
-        val cat = cats[i]
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(12), dp(10), dp(14), dp(10))
-        row.isClickable = true
-        row.setOnClickListener {
-            show(i + 1)
-            scrollTop()
-        }
-        row.addView(SeloLance(this, cat), LinearLayout.LayoutParams(dp(38), dp(38)))
-
-        val texts = LinearLayout(this)
-        texts.orientation = LinearLayout.VERTICAL
-        val t1 = TextView(this)
-        t1.text = cat.nome
-        Gold.serif(t1, 16f, cat.cor, true)
-        val who = if (isHuman(i)) "Você" else "Stockfish"
-        val t2 = TextView(this)
-        t2.text = "" + (i / 2 + 1) + (if (i % 2 == 0) ". " else "... ") + who + " " + sq2(mv[i])
-        Gold.serif(t2, 13f, Gold.textSoft, false)
-        texts.addView(t1)
-        texts.addView(t2)
-        if (a.best[i].length >= 4) {
-            val t3 = TextView(this)
-            t3.text = "Melhor: " + bestText(a.best[i])
-            Gold.serif(t3, 12f, Gold.goldMid, false)
-            texts.addView(t3)
-        }
-        val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        tlp.leftMargin = dp(12)
-        row.addView(texts, tlp)
-
-        val t4 = TextView(this)
-        t4.text = "-" + pawns(a.loss[i])
-        Gold.serif(t4, 17f, cat.cor, true)
-        row.addView(t4, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.bottomMargin = dp(10)
-        rowsBox.addView(row, lp)
-        rowViews.add(row)
-        rowMoves.add(i)
     }
 
     // Etapa 5: nota do 2o melhor lance (mesma escala de value)
@@ -1101,6 +1002,7 @@ class ReviewActivity : Activity() {
             val best = Array(n + 1) { "" }
             val second = Array(n + 1) { "" }
             val score2 = IntArray(n + 1)
+            val mates = IntArray(n + 1)
             try {
                 if (!eng.start()) {
                     err = eng.error
@@ -1128,6 +1030,7 @@ class ReviewActivity : Activity() {
                             break
                         }
                         score[k] = value(r)
+                        mates[k] = if (r.hasMate) r.mate.toInt() else 0
                         best[k] = r.best
                         second[k] = r.second
                         score2[k] = value2(r)
@@ -1148,6 +1051,7 @@ class ReviewActivity : Activity() {
             val sl = ArrayList<String>()
             val sc = ArrayList<Int>()
             val s2 = ArrayList<Int>()
+            val ml = ArrayList<Int>()
             if (ok && !cancelled) {
                 for (i in 0 until n) {
                     bl.add(best[i])
@@ -1156,14 +1060,15 @@ class ReviewActivity : Activity() {
                     ll.add(if (played[i] == best[i]) 0 else maxOf(0, score[i] + score[i + 1]))
                 }
                 for (k in 0..n) sc.add(score[k])
-                GameStore.saveAnalysis(applicationContext, game.id, GameStore.Analysis(bl, ll, sl, sc, s2))
+                for (k in 0..n) ml.add(mates[k])
+                GameStore.saveAnalysis(applicationContext, game.id, GameStore.Analysis(bl, ll, sl, sc, s2, ml))
             }
             if (!cancelled) {
                 runOnUiThread {
                     analyzing = false
                     bar.visibility = View.GONE
                     if (ok) {
-                        analysis = GameStore.Analysis(bl, ll, sl, sc, s2)
+                        analysis = GameStore.Analysis(bl, ll, sl, sc, s2, ml)
                         progress.text = "Análise pronta."
                         renderAnalysis()
                         show(idx)
