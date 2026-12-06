@@ -572,6 +572,158 @@ class BoardView(ctx: Context) : View(ctx) {
 
 internal class BarBtn(val box: LinearLayout, val icon: ImageView, val label: TextView)
 
+// Etapa 8: frases do robo (balao de fala em cima do tabuleiro). Para mudar ou acrescentar frases, mexa nas listas abaixo.
+internal object FalasRobo {
+    private var ultima = ""
+
+    // Sorteia uma frase, sem repetir a ultima que o robo falou
+    private fun pick(l: List<String>): String {
+        var s = l[kotlin.random.Random.nextInt(l.size)]
+        if (l.size > 1 && s == ultima) s = l[(l.indexOf(s) + 1) % l.size]
+        ultima = s
+        return s
+    }
+
+    private val inicioBrancas = listOf(
+        "Vamos jogar! Você começa com as brancas.",
+        "Boa sorte! As brancas são suas, faça o primeiro lance.",
+        "Tabuleiro pronto. Pode começar quando quiser!",
+        "Estou pronto! Sua vez de abrir o jogo.",
+        "Vamos lá! Que tal ocupar o centro?"
+    )
+    private val inicioPretas = listOf(
+        "Eu começo com as brancas. Fique de olho!",
+        "Você está de pretas. Deixa eu abrir o jogo...",
+        "Vamos lá! Vou fazer o primeiro lance.",
+        "Boa sorte! Eu abro a partida."
+    )
+    private val aberturaE = listOf(
+        "Peão do rei duas casas: abertura clássica!",
+        "Um clássico para abrir o jogo!",
+        "Começando pelo centro. Gostei!"
+    )
+    private val aberturaD = listOf(
+        "Peão da dama: um começo sólido!",
+        "Abertura do peão da dama. Boa escolha!",
+        "Começo firme pelo centro. Gostei!"
+    )
+    private val aberturaOutra = listOf(
+        "Abertura diferente, hein? Vamos ver onde isso vai dar.",
+        "Hmm, um começo fora do comum!",
+        "Interessante! Vou pensar no que responder."
+    )
+
+    // Seu lance (tipo: 0 comum, 1 captura, 2 xeque, 3 roque, 4 promocao)
+    private val humanoComum = listOf(
+        "Hmm, deixa eu pensar...",
+        "Interessante... vou responder.",
+        "Estou calculando aqui…",
+        "Hum, me dá um segundo.",
+        "Boa jogada, deixa eu ver o que faço."
+    )
+    private val humanoCaptura = listOf(
+        "Ei, você pegou uma peça minha!",
+        "Boa captura! Agora eu quero a revanche.",
+        "Essa peça eu não queria perder...",
+        "Capturou, é? Vou pensar na resposta."
+    )
+    private val humanoXeque = listOf(
+        "Xeque! Preciso proteger meu rei.",
+        "Opa, meu rei está em perigo!",
+        "Xeque? Deixa eu ver como escapo."
+    )
+    private val humanoRoque = listOf(
+        "Rei seguro com o roque. Boa!",
+        "Roque! Gosto de quem cuida do rei."
+    )
+    private val humanoPromocao = listOf(
+        "Peão promovido! Que susto.",
+        "Você coroou um peão. Esperto!"
+    )
+
+    // Lance do bot
+    private val botComum = listOf(
+        "Sua vez!",
+        "Pronto, jogue quando quiser.",
+        "Agora é com você.",
+        "Fiz minha jogada. E agora?",
+        "Sua vez de brilhar!",
+        "Pode jogar, estou esperando."
+    )
+    private val botCaptura = listOf(
+        "Peguei uma peça sua! Cuidado.",
+        "Hehe, essa peça agora é minha.",
+        "Capturei! Dá uma olhada no tabuleiro.",
+        "Essa era sua? Agora é minha!"
+    )
+    private val botXeque = listOf(
+        "Xeque! Cuide do seu rei.",
+        "Seu rei está sob ataque!",
+        "Xeque! Qual vai ser a sua resposta?"
+    )
+    private val botRoque = listOf(
+        "Roque feito, meu rei está seguro.",
+        "Hora de proteger o rei: roque!"
+    )
+    private val botPromocao = listOf(
+        "Meu peão chegou lá e virou peça nova!",
+        "Promoção! Olha o que eu ganhei."
+    )
+
+    // Comentario sobre o seu lance (so com a "Avaliacao dos lances" ligada)
+    private fun categoriaLista(c: CategoriaLance): List<String> = when (c) {
+        CategoriaLance.BRILHANTE -> listOf("Brilhante! Eu não esperava essa.", "Uau, que lance incrível!")
+        CategoriaLance.GENIAL -> listOf("Genial! Você achou o lance difícil.", "Essa foi esperta mesmo!")
+        CategoriaLance.MELHOR -> listOf("Melhor lance! Você está afiado.", "Perfeito, era exatamente esse.", "O Stockfish também jogaria isso.")
+        CategoriaLance.OTIMO -> listOf("Ótimo lance!", "Muito bom, continue assim.")
+        CategoriaLance.BOM -> listOf("Bom lance.", "Está indo bem, siga assim.")
+        CategoriaLance.LIVRO -> listOf("Lance de livro, abertura conhecida.", "Você conhece a teoria, hein?")
+        CategoriaLance.IMPRECISAO -> listOf("Hmm, dava para jogar melhor aqui.", "Pequena imprecisão, mas tudo bem.")
+        CategoriaLance.ERRO -> listOf("Opa, esse lance foi um erro.", "Cuidado, você deixou escapar vantagem.")
+        CategoriaLance.CHANCE_PERDIDA -> listOf("Você tinha uma chance melhor aí.", "Perdeu uma boa oportunidade desta vez.")
+        CategoriaLance.ERRO_GRAVE -> listOf("Ih, erro grave! Dá uma olhada no tabuleiro.", "Cuidado! Esse lance foi um erro grave.")
+    }
+
+    private val desfazerLista = listOf(
+        "Sem problemas, vamos tentar de novo.",
+        "Voltei o lance. Pense com calma!",
+        "Desfeito! Qual vai ser dessa vez?"
+    )
+
+    fun inicio(humanoBrancas: Boolean): String = pick(if (humanoBrancas) inicioBrancas else inicioPretas)
+
+    // lance = origem+destino do seu primeiro lance, ex.: "e2e4"
+    fun abertura(lance: String): String = when (lance) {
+        "e2e4", "e7e5" -> pick(aberturaE)
+        "d2d4", "d7d5" -> pick(aberturaD)
+        else -> pick(aberturaOutra)
+    }
+
+    fun lanceHumano(tipo: Int): String = pick(
+        when (tipo) {
+            1 -> humanoCaptura
+            2 -> humanoXeque
+            3 -> humanoRoque
+            4 -> humanoPromocao
+            else -> humanoComum
+        }
+    )
+
+    fun lanceBot(tipo: Int): String = pick(
+        when (tipo) {
+            1 -> botCaptura
+            2 -> botXeque
+            3 -> botRoque
+            4 -> botPromocao
+            else -> botComum
+        }
+    )
+
+    fun categoria(c: CategoriaLance): String = pick(categoriaLista(c))
+
+    fun desfazer(): String = pick(desfazerLista)
+}
+
 // Etapa 5: lista vertical dos bots. Voce arrasta para cima/baixo e ela encaixa no bot do centro (igual ao Brilliant).
 // itemH = altura de cada bot; a lista mostra 3 por vez e o do meio e o escolhido.
 internal class RodaBots(ctx: Context, val itemH: Int, val n: Int) : android.widget.ScrollView(ctx) {
@@ -915,6 +1067,7 @@ class GameActivity : Activity() {
 
     private lateinit var board: BoardView
     private lateinit var status: TextView
+    private lateinit var roboBalao: TextView // Etapa 8: balao de fala do robo
     private lateinit var botName: TextView
     private lateinit var userName: TextView
     private lateinit var bHint: BarBtn
@@ -1044,11 +1197,28 @@ class GameActivity : Activity() {
         moveScroll.visibility = View.GONE
         root.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
 
-        root.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Etapa 8: robo pequeno com balao de fala no espaco de cima do tabuleiro
+        val roboArea = LinearLayout(this)
+        roboArea.orientation = LinearLayout.HORIZONTAL
+        roboArea.gravity = Gravity.BOTTOM
+        roboArea.setPadding(dp(14), 0, dp(14), dp(6))
+        roboArea.addView(roboView(), LinearLayout.LayoutParams(dp(48), dp(72)))
+        roboBalao = TextView(this)
+        roboBalao.setTextColor(Color.parseColor("#E8E8E8"))
+        roboBalao.textSize = 15f
+        roboBalao.maxLines = 3
+        roboBalao.background = Gold.cardBg(this, 16f)
+        roboBalao.setPadding(dp(14), dp(10), dp(14), dp(10))
+        roboBalao.text = "Olá! Escolha o adversário e vamos jogar?"
+        val rbl = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        rbl.leftMargin = dp(10)
+        rbl.bottomMargin = dp(14)
+        roboArea.addView(roboBalao, rbl)
+        root.addView(roboArea, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Bot (nome e Elo) em cima do tabuleiro
         botName = TextView(this)
-        root.addView(playerRow("\uD83E\uDD16", Color.parseColor("#1E88E5"), botName))
+        root.addView(playerRow("\uD83E\uDD16", Color.parseColor("#1E88E5"), botName, true))
 
         board = BoardView(this)
         board.pieceStyle = BoardStyle.pieceStyles.getOrElse(prefs.getInt("pecas", 0)) { "dourado" }
@@ -1127,6 +1297,7 @@ class GameActivity : Activity() {
                 val mate = Chess.inCheck(board.pos) && Chess.legal(board.pos, t) == 0
                 if (mate) board.postDelayed({ showEnd() }, 1300L) else showEnd()
             } else {
+                falarLance(before, m, humanMoved)
                 if (humanMoved && evalOn) evalMyMove(before, m, board.pos)
                 maybeEngineMove()
             }
@@ -1147,26 +1318,82 @@ class GameActivity : Activity() {
     }
 
     // Linha com a bolinha (avatar) e o nome
-    private fun playerRow(avatar: String, avatarBg: Int, nameView: TextView): LinearLayout {
+    private fun playerRow(avatar: String, avatarBg: Int, nameView: TextView, robo: Boolean = false): LinearLayout {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
         row.setPadding(dp(14), dp(8), dp(14), dp(8))
-        val av = TextView(this)
-        av.text = avatar
-        av.textSize = 18f
-        av.gravity = Gravity.CENTER
-        val bg = GradientDrawable()
-        bg.shape = GradientDrawable.OVAL
-        bg.setColor(avatarBg)
-        av.background = bg
-        row.addView(av, LinearLayout.LayoutParams(dp(36), dp(36)))
+        if (robo) {
+            // Etapa 8: o robo pequeno no lugar da bolinha com emoji
+            row.addView(roboView(), LinearLayout.LayoutParams(dp(27), dp(40)))
+        } else {
+            val av = TextView(this)
+            av.text = avatar
+            av.textSize = 18f
+            av.gravity = Gravity.CENTER
+            val bg = GradientDrawable()
+            bg.shape = GradientDrawable.OVAL
+            bg.setColor(avatarBg)
+            av.background = bg
+            row.addView(av, LinearLayout.LayoutParams(dp(36), dp(36)))
+        }
         nameView.setTextColor(Color.parseColor("#E8E8E8"))
         nameView.textSize = 16f
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.leftMargin = dp(10)
         row.addView(nameView, lp)
         return row
+    }
+
+    // Etapa 8: o robo em pe (robo_pe.png em drawable-nodpi). Se a imagem nao estiver no projeto, usa o emoji.
+    private fun roboView(): View {
+        val id = resources.getIdentifier("robo_pe", "drawable", packageName)
+        if (id != 0) {
+            val iv = ImageView(this)
+            iv.setImageResource(id)
+            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            return iv
+        }
+        val t = txt("\uD83E\uDD16", 28f, Color.WHITE, false)
+        t.gravity = Gravity.CENTER
+        return t
+    }
+
+    // O robo fala no balao
+    private fun falar(t: String) {
+        roboBalao.text = t
+        roboBalao.visibility = View.VISIBLE
+    }
+
+    // 0 = lance comum, 1 = captura, 2 = xeque, 3 = roque, 4 = promocao
+    private fun tipoLance(before: ChessPos, m: Int, after: ChessPos): Int {
+        val from = Chess.mFrom(m)
+        val to = Chess.mTo(m)
+        val mover = before.b[from]
+        val capture = before.b[to] != 0 || (abs(mover) == Chess.P && from % 8 != to % 8)
+        val castle = abs(mover) == Chess.K && abs(to - from) == 2
+        return when {
+            Chess.inCheck(after) -> 2
+            Chess.mPromo(m) != 0 -> 4
+            castle -> 3
+            capture -> 1
+            else -> 0
+        }
+    }
+
+    // Comentario do robo depois de cada lance (o seu e o do bot)
+    private fun falarLance(before: ChessPos, m: Int, humanMoved: Boolean) {
+        val tipo = tipoLance(before, m, board.pos)
+        if (humanMoved) {
+            val primeiro = moves.size == (if (humanWhite) 1 else 2)
+            if (primeiro && tipo == 0) {
+                falar(FalasRobo.abertura(BoardStyle.squareName(Chess.mFrom(m)) + BoardStyle.squareName(Chess.mTo(m))))
+            } else {
+                falar(FalasRobo.lanceHumano(tipo))
+            }
+        } else {
+            falar(FalasRobo.lanceBot(tipo))
+        }
     }
 
     private fun barButton(bar: LinearLayout, iconRes: Int, text: String, color: Int, onClick: () -> Unit): BarBtn {
@@ -1375,13 +1602,7 @@ class GameActivity : Activity() {
                     cen.orientation = LinearLayout.HORIZONTAL
                     cen.gravity = Gravity.CENTER_VERTICAL
                     cen.setPadding(dp(14), 0, dp(14), 0)
-                    val av = txt("\uD83E\uDD16", 20f, Color.WHITE, false)
-                    av.gravity = Gravity.CENTER
-                    val ab = GradientDrawable()
-                    ab.shape = GradientDrawable.OVAL
-                    ab.setColor(Color.parseColor("#1E88E5"))
-                    av.background = ab
-                    cen.addView(av, LinearLayout.LayoutParams(dp(38), dp(38)))
+                    cen.addView(roboView(), LinearLayout.LayoutParams(dp(31), dp(46)))
                     val info = LinearLayout(this)
                     info.orientation = LinearLayout.VERTICAL
                     val nameRow = LinearLayout(this)
@@ -1613,6 +1834,7 @@ class GameActivity : Activity() {
             return
         }
         board.setSeal(Chess.mTo(m), cat)
+        falar(FalasRobo.categoria(cat))
         var t = "Seu lance: " + cat.nome
         if (cat.ruim && bestUci.length >= 4) t += " — melhor era " + bestUci.substring(0, 2) + "-" + bestUci.substring(2, 4)
         verdictText = t
@@ -1722,6 +1944,7 @@ class GameActivity : Activity() {
             saveGame()
         }
         refreshStatus()
+        falar(FalasRobo.desfazer())
     }
 
     private fun posKey(p: ChessPos): String = Chess.toFen(p).split(" ").take(4).joinToString(" ")
@@ -2456,6 +2679,7 @@ class GameActivity : Activity() {
         board.locked = board.pos.side != humanSide()
         refreshButtons()
         refreshStatus()
+        falar(FalasRobo.inicio(humanWhite))
         maybeEngineMove()
     }
 
