@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -46,8 +47,11 @@ class MainActivity : Activity() {
         edgeToEdge()
         val d = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
-        // Quanto o logo e os botoes descem (so desce; o espaco entre eles nao muda). Mude aqui se quiser mais ou menos.
-        val descer = dp(44)
+        // Etapa 5: onde fica o TOPO VISIVEL da logo, como fracao da altura da tela (0.26 = 26%, a linha vermelha).
+        // Aumente para a logo ir mais para baixo, diminua para subir.
+        val logoTopoFrac = 0.26f
+        // Espaco entre a logo e o primeiro botao (era 40; agora um pouco maior). Mude aqui se quiser mais ou menos.
+        val espacoLogo = dp(52)
 
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
@@ -67,15 +71,59 @@ class MainActivity : Activity() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
-        col.setPadding(dp(24), dp(48) + descer, dp(24), dp(12))
+        col.setPadding(dp(24), dp(48), dp(24), dp(12))
 
         val logo = ImageView(this)
         logo.adjustViewBounds = true
         logo.scaleType = ImageView.ScaleType.FIT_CENTER
         logo.setImageResource(R.drawable.zerach_logo)
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.bottomMargin = dp(40)
+        lp.bottomMargin = espacoLogo
         col.addView(logo, lp)
+
+        // A imagem da logo pode ter uma parte transparente em cima. Medimos quanto (fracao da altura da imagem)
+        // e a proporcao altura/largura dela, para o topo VISIVEL da logo cair certinho na posicao pedida.
+        var logoVazio = 0f
+        var logoProp = 0f
+        try {
+            val op = BitmapFactory.Options()
+            op.inSampleSize = 4
+            val bm = BitmapFactory.decodeResource(resources, R.drawable.zerach_logo, op)
+            if (bm != null) {
+                logoProp = bm.height.toFloat() / bm.width.toFloat()
+                if (bm.hasAlpha()) {
+                    val w = bm.width
+                    val h = bm.height
+                    val linha = IntArray(w)
+                    var y = 0
+                    var achou = false
+                    while (y < h && !achou) {
+                        bm.getPixels(linha, 0, w, 0, y, w, 1)
+                        for (px in linha) {
+                            if ((px ushr 24) > 40) {
+                                achou = true
+                                break
+                            }
+                        }
+                        if (!achou) y++
+                    }
+                    if (achou) logoVazio = y.toFloat() / h.toFloat()
+                }
+            }
+        } catch (e: Exception) {
+            logoVazio = 0f
+            logoProp = 0f
+        }
+
+        // Coloca a coluna (logo + botoes) na altura certa. insTop/insBottom = barras do sistema.
+        fun colocar(insTop: Int, insBottom: Int) {
+            val altura = if (root.height > 0) root.height else resources.displayMetrics.heightPixels
+            val largura = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
+            val alturaLogo = (largura - dp(48)) * logoProp
+            val vazio = (logoVazio * alturaLogo).toInt()
+            val topo = (altura * logoTopoFrac).toInt() - vazio
+            col.setPadding(dp(24), if (topo > insTop) topo else insTop, dp(24), insBottom + dp(12))
+        }
 
         // Menu: 6 botoes (Abertura e Lances do Livro agora ficam em Configuracoes)
         ZUi.menuButton(this, col, R.drawable.ic_m_jogar, "Jogar", "Comece uma partida") {
@@ -104,12 +152,18 @@ class MainActivity : Activity() {
         setContentView(root)
 
         // Como o fundo passa por baixo das barras, o conteudo desce a altura da barra de cima
+        var barraCima = 0
+        var barraBaixo = 0
         @Suppress("DEPRECATION")
         root.setOnApplyWindowInsetsListener { _, ins ->
-            col.setPadding(dp(24), ins.systemWindowInsetTop + dp(60) + descer, dp(24), ins.systemWindowInsetBottom + dp(12))
+            barraCima = ins.systemWindowInsetTop
+            barraBaixo = ins.systemWindowInsetBottom
+            colocar(barraCima, barraBaixo)
             ins
         }
         root.requestApplyInsets()
+        // Depois que a tela ja tem tamanho, acerta de novo (a altura real so existe depois)
+        root.post { colocar(barraCima, barraBaixo) }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

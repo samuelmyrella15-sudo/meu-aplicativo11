@@ -156,8 +156,8 @@ class BoardView(ctx: Context) : View(ctx) {
     }
 
     // Faz o lance (ja conferido como legal) e avisa a tela.
-    // Etapa 3: tempo do deslize da peca em milissegundos. Mais alto = mais lento (era 200, depois 380). Mude aqui para ajustar.
-    private val SLIDE_MS = 550L
+    // Etapa 5: tempo do deslize da peca em milissegundos. Mais alto = mais lento (era 550, agora 250). Mude aqui para ajustar.
+    private val SLIDE_MS = 250L
 
     // Etapa 3: true enquanto uma peca ainda esta deslizando (conta pelo relogio, nao depende de a tela ter sido redesenhada)
     val animating: Boolean get() = animTo >= 0 && SystemClock.uptimeMillis() - animStart < SLIDE_MS
@@ -570,6 +570,67 @@ class BoardView(ctx: Context) : View(ctx) {
 }
 
 internal class BarBtn(val box: LinearLayout, val icon: ImageView, val label: TextView)
+
+// Etapa 5: lista vertical dos bots. Voce arrasta para cima/baixo e ela encaixa no bot do centro (igual ao Brilliant).
+// itemH = altura de cada bot; a lista mostra 3 por vez e o do meio e o escolhido.
+internal class RodaBots(ctx: Context, val itemH: Int, val n: Int) : android.widget.ScrollView(ctx) {
+    var onMudou: ((Int) -> Unit)? = null   // chamado quando o bot do centro muda
+    var onRolou: (() -> Unit)? = null      // chamado a cada pedacinho que a lista anda
+    var indice = 0
+        private set
+    private var ultimoY = -1
+    private val encaixar = object : Runnable {
+        override fun run() {
+            if (scrollY == ultimoY) {
+                smoothScrollTo(0, indice * itemH)
+            } else {
+                ultimoY = scrollY
+                postDelayed(this, 60)
+            }
+        }
+    }
+
+    init {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+    }
+
+    fun irPara(i: Int, suave: Boolean) {
+        indice = i.coerceIn(0, n - 1)
+        if (suave) smoothScrollTo(0, indice * itemH) else scrollTo(0, indice * itemH)
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        val i = ((t + itemH / 2) / itemH).coerceIn(0, n - 1)
+        if (i != indice) {
+            indice = i
+            onMudou?.invoke(i)
+        }
+        onRolou?.invoke()
+    }
+
+    // A tela de escolha tambem rola; enquanto o dedo esta na lista, so a lista anda
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val r = super.onTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            ultimoY = -1
+            removeCallbacks(encaixar)
+            postDelayed(encaixar, 60)
+        }
+        return r
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(encaixar)
+        super.onDetachedFromWindow()
+    }
+}
 
 // ================= Etapa 3: categorias dos lances =================
 
@@ -1273,6 +1334,8 @@ class GameActivity : Activity() {
                 boardFrame.addView(pv, FrameLayout.LayoutParams(match, wrap))
                 val bfl = LinearLayout.LayoutParams(match, wrap)
                 bfl.topMargin = dp(8)
+                bfl.leftMargin = dp(28)
+                bfl.rightMargin = dp(28)
                 sheet.addView(boardFrame, bfl)
 
                 // painel "Escolha o adversario"
@@ -1287,52 +1350,89 @@ class GameActivity : Activity() {
                 tlp.bottomMargin = dp(12)
                 panel.addView(title, tlp)
 
-                // cartao do bot (robo, nome, Elo, barra de nivel). Toque na barra muda o nivel.
-                val card = LinearLayout(this)
-                card.orientation = LinearLayout.HORIZONTAL
-                card.gravity = Gravity.CENTER_VERTICAL
-                card.setPadding(dp(14), dp(12), dp(14), dp(10))
-                card.background = Gold.cardBg(this, 18f)
-                val av = txt("\uD83E\uDD16", 22f, Color.WHITE, false)
-                av.gravity = Gravity.CENTER
-                val ab = GradientDrawable()
-                ab.shape = GradientDrawable.OVAL
-                ab.setColor(Color.parseColor("#1E88E5"))
-                av.background = ab
-                card.addView(av, LinearLayout.LayoutParams(dp(48), dp(48)))
-                val info = LinearLayout(this)
-                info.orientation = LinearLayout.VERTICAL
-                val nameRow = LinearLayout(this)
-                nameRow.orientation = LinearLayout.HORIZONTAL
-                nameRow.addView(txt(levelTitles[selLevel], 19f, Color.WHITE, true))
-                val eloTv = txt("≈" + levelElo[selLevel], 14f, Color.parseColor("#A0A0A0"), false)
-                eloTv.setPadding(dp(8), dp(4), 0, 0)
-                nameRow.addView(eloTv)
-                info.addView(nameRow)
-                val segRow = LinearLayout(this)
-                segRow.orientation = LinearLayout.HORIZONTAL
-                segRow.gravity = Gravity.CENTER_VERTICAL
+                // Etapa 5: lista de bots que se arrasta de cima para baixo. O bot que para no centro (borda dourada) e o escolhido.
+                val itemH = dp(54)
+                val wheelFrame = FrameLayout(this)
+                val bordaSel = View(this)
+                bordaSel.background = Gold.cardBg(this, 18f)
+                wheelFrame.addView(bordaSel, FrameLayout.LayoutParams(match, itemH - dp(4), Gravity.CENTER_VERTICAL))
+                val roda = RodaBots(this, itemH, levelNames.size)
+                val lista = LinearLayout(this)
+                lista.orientation = LinearLayout.VERTICAL
+                lista.addView(View(this), LinearLayout.LayoutParams(match, itemH))
+                val itens = ArrayList<FrameLayout>()
                 for (k in 0 until levelNames.size) {
-                    val cell = FrameLayout(this)
-                    val seg = View(this)
-                    seg.background = pill(if (k <= selLevel) Gold.gold else Color.parseColor("#4A4A4A"), 2)
-                    cell.addView(seg, FrameLayout.LayoutParams(match, dp(5), Gravity.CENTER_VERTICAL))
-                    cell.setOnClickListener {
-                        selLevel = k
-                        render()
+                    val item = FrameLayout(this)
+                    // aparencia de vizinho: so nome e Elo, apagado
+                    val viz = txt(levelTitles[k] + "  ≈" + levelElo[k], 15f, Color.parseColor("#B0B0B0"), false)
+                    viz.gravity = Gravity.CENTER
+                    item.addView(viz, FrameLayout.LayoutParams(match, match))
+                    // aparencia do escolhido: robo, nome, Elo, barra de nivel
+                    val cen = LinearLayout(this)
+                    cen.orientation = LinearLayout.HORIZONTAL
+                    cen.gravity = Gravity.CENTER_VERTICAL
+                    cen.setPadding(dp(14), 0, dp(14), 0)
+                    val av = txt("\uD83E\uDD16", 20f, Color.WHITE, false)
+                    av.gravity = Gravity.CENTER
+                    val ab = GradientDrawable()
+                    ab.shape = GradientDrawable.OVAL
+                    ab.setColor(Color.parseColor("#1E88E5"))
+                    av.background = ab
+                    cen.addView(av, LinearLayout.LayoutParams(dp(38), dp(38)))
+                    val info = LinearLayout(this)
+                    info.orientation = LinearLayout.VERTICAL
+                    val nameRow = LinearLayout(this)
+                    nameRow.orientation = LinearLayout.HORIZONTAL
+                    nameRow.addView(txt(levelTitles[k], 17f, Color.WHITE, true))
+                    val eloTv = txt("≈" + levelElo[k], 13f, Color.parseColor("#A0A0A0"), false)
+                    eloTv.setPadding(dp(8), dp(3), 0, 0)
+                    nameRow.addView(eloTv)
+                    info.addView(nameRow)
+                    val segRow = LinearLayout(this)
+                    segRow.orientation = LinearLayout.HORIZONTAL
+                    segRow.gravity = Gravity.CENTER_VERTICAL
+                    for (j in 0 until levelNames.size) {
+                        val cell = FrameLayout(this)
+                        val seg = View(this)
+                        seg.background = pill(if (j <= k) Gold.gold else Color.parseColor("#4A4A4A"), 2)
+                        cell.addView(seg, FrameLayout.LayoutParams(match, dp(5), Gravity.CENTER_VERTICAL))
+                        val sp = LinearLayout.LayoutParams(0, dp(12), 1f)
+                        sp.rightMargin = dp(3)
+                        segRow.addView(cell, sp)
                     }
-                    val sp = LinearLayout.LayoutParams(0, dp(28), 1f)
-                    sp.rightMargin = dp(3)
-                    segRow.addView(cell, sp)
+                    val lvTv = txt("Nível " + (k + 1), 12f, Color.parseColor("#A0A0A0"), false)
+                    lvTv.setPadding(dp(6), 0, 0, 0)
+                    segRow.addView(lvTv)
+                    info.addView(segRow, LinearLayout.LayoutParams(match, wrap))
+                    val ip = LinearLayout.LayoutParams(0, wrap, 1f)
+                    ip.leftMargin = dp(12)
+                    cen.addView(info, ip)
+                    item.addView(cen, FrameLayout.LayoutParams(match, match))
+                    lista.addView(item, LinearLayout.LayoutParams(match, itemH))
+                    itens.add(item)
                 }
-                val lvTv = txt("Nível " + (selLevel + 1), 12f, Color.parseColor("#A0A0A0"), false)
-                lvTv.setPadding(dp(6), 0, 0, 0)
-                segRow.addView(lvTv)
-                info.addView(segRow, LinearLayout.LayoutParams(match, wrap))
-                val ip = LinearLayout.LayoutParams(0, wrap, 1f)
-                ip.leftMargin = dp(12)
-                card.addView(info, ip)
-                panel.addView(card, LinearLayout.LayoutParams(match, wrap))
+                lista.addView(View(this), LinearLayout.LayoutParams(match, itemH))
+                roda.addView(lista, ViewGroup.LayoutParams(match, wrap))
+                // Quanto mais perto do centro, mais o bot aparece por inteiro; os de fora ficam menores e apagados
+                fun atualizarRoda(y: Int) {
+                    for (k in 0 until itens.size) {
+                        val d = Math.abs(y - k * itemH).toFloat() / itemH
+                        val t = if (d > 1f) 1f else d
+                        val iv = itens[k]
+                        val vizA = Math.min(t * 2f, 1f) * (1f - 0.45f * t)
+                        val cenA = Math.max(0f, 1f - t * 2f)
+                        iv.getChildAt(0).alpha = vizA
+                        iv.getChildAt(1).alpha = cenA
+                        iv.scaleX = 1f - 0.1f * t
+                        iv.scaleY = 1f - 0.1f * t
+                    }
+                }
+                roda.onRolou = { atualizarRoda(roda.scrollY) }
+                roda.onMudou = { i -> selLevel = i }
+                atualizarRoda(selLevel * itemH)
+                roda.post { roda.irPara(selLevel, false) }
+                wheelFrame.addView(roda, FrameLayout.LayoutParams(match, itemH * 3))
+                panel.addView(wheelFrame, LinearLayout.LayoutParams(match, itemH * 3))
                 val pnl = LinearLayout.LayoutParams(match, wrap)
                 pnl.topMargin = dp(12)
                 sheet.addView(panel, pnl)
