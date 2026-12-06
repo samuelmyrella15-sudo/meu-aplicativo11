@@ -104,8 +104,8 @@ class BoardView(ctx: Context) : View(ctx) {
         lastFrom = lf
         lastTo = lt
         pos = p
-        // Etapa 4: posicao de xeque-mate: o rei de quem perdeu aparece deitado (sem som)
-        if (legalCount == 0 && Chess.inCheck(p)) layKing(false)
+        // Etapa 6: posicao de xeque-mate: simbolos de mate e coroa aparecem nos reis (sem som)
+        if (legalCount == 0 && Chess.inCheck(p)) marcarMate(false)
     }
 
     // Etapa 4 (revisao no tabuleiro): vai para a posicao p, que e a de antes + o lance m, deslizando a peca e tocando o som
@@ -193,7 +193,7 @@ class BoardView(ctx: Context) : View(ctx) {
             Sounds.play(moveSound(mover, from, to, capture, pos, mate, ended))
             startAnim(from, to, pos.b[to], mate)
         } else if (mate) {
-            layKing(false)
+            marcarMate(false)
         }
         onMoved?.invoke(m)
     }
@@ -244,34 +244,54 @@ class BoardView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    // ---- Etapa 2: rei caindo no mate ----
-    private var fallSq = -1
-    private var fallPiece = 0
-    private var fallT = 0f
-    private var fallDone = false
-    private var fallStart = 0L
-    private var fallRunning = false
+    // ---- Etapa 6: simbolos de fim de partida (o rei NAO cai mais) ----
+    // markKind: 0 = nada, 1 = xeque-mate, 2 = abandono. markLoser = casa do rei de quem perdeu; markWinner = casa do rei de quem ganhou (so no mate).
+    private var markKind = 0
+    private var markLoser = -1
+    private var markWinner = -1
+    private val markBmps = HashMap<String, Bitmap?>()
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    // Deita o rei de quem perdeu (quem esta com a vez). animated = false: ja aparece deitado, sem som.
-    private fun layKing(animated: Boolean) {
-        val ks = Chess.kingSq(pos.b, pos.side)
-        if (ks < 0) return
-        fallSq = ks
-        fallPiece = pos.b[ks]
-        fallDone = false
-        if (!animated) {
-            fallT = 1f
-            fallDone = true
-            invalidate()
-            return
-        }
-        fallT = 0f
-        fallStart = SystemClock.uptimeMillis()
-        fallRunning = true
+    // Xeque-mate: o rei de quem perdeu (quem esta com a vez) fica em pe com o simbolo de mate, e o de quem ganhou recebe a coroa.
+    // som = true toca o som do mate.
+    private fun marcarMate(som: Boolean) {
+        val perdeu = Chess.kingSq(pos.b, pos.side)
+        if (perdeu < 0) return
+        markKind = 1
+        markLoser = perdeu
+        markWinner = Chess.kingSq(pos.b, -pos.side)
+        if (som) Sounds.play(Sounds.MATE)
         invalidate()
     }
 
-    // Avanca o deslize da peca e a queda do rei pelo relogio. Chamado no comeco de cada onDraw.
+    // Abandono: o rei de quem desistiu (lado: 1 = brancas, -1 = pretas) recebe a bandeira.
+    fun marcarAbandono(lado: Int) {
+        val ks = Chess.kingSq(pos.b, lado)
+        if (ks < 0) return
+        markKind = 2
+        markLoser = ks
+        markWinner = -1
+        invalidate()
+    }
+
+    private fun markBitmap(nome: String): Bitmap? {
+        if (markBmps.containsKey(nome)) return markBmps[nome]
+        val id = resources.getIdentifier(nome, "drawable", context.packageName)
+        val bmp = if (id != 0) BitmapFactory.decodeResource(resources, id) else null
+        markBmps[nome] = bmp
+        return bmp
+    }
+
+    // Desenha o simbolo no canto de cima, a direita, da casa (mesmo lugar e tamanho dos selos dos lances)
+    private fun desenharMarca(canvas: Canvas, sqIdx: Int, nome: String, sq: Float) {
+        val bmp = markBitmap(nome) ?: return
+        val d = sq * 0.44f
+        val cx = sqX(sqIdx, sq) + sq - d * 0.5f
+        val cy = sqY(sqIdx, sq) + d * 0.5f
+        canvas.drawBitmap(bmp, null, android.graphics.RectF(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f), markPaint)
+    }
+
+    // Avanca o deslize da peca pelo relogio. Chamado no comeco de cada onDraw.
     private fun tickAnim() {
         val now = SystemClock.uptimeMillis()
         if (animTo >= 0) {
@@ -281,33 +301,18 @@ class BoardView(ctx: Context) : View(ctx) {
                 animFrom = -1
                 animTo = -1
                 animPiece = 0
-                if (animThenFall) layKing(true)
+                if (animThenFall) marcarMate(true)
             } else {
                 animT = 1f - (1f - x) * (1f - x) // desacelera no fim (igual ao DecelerateInterpolator)
-                postInvalidateOnAnimation()
-            }
-        }
-        if (fallRunning) {
-            val x = ((now - fallStart) / 450f).coerceIn(0f, 1f)
-            fallT = x
-            if (x >= 1f) {
-                fallRunning = false
-                if (!fallDone) {
-                    fallDone = true
-                    Sounds.play(Sounds.MATE)
-                }
-            } else {
                 postInvalidateOnAnimation()
             }
         }
     }
 
     private fun stopAnim() {
-        fallRunning = false
-        fallSq = -1
-        fallPiece = 0
-        fallT = 0f
-        fallDone = false
+        markKind = 0
+        markLoser = -1
+        markWinner = -1
         animThenFall = false
         animFrom = -1
         animTo = -1
@@ -485,7 +490,7 @@ class BoardView(ctx: Context) : View(ctx) {
                 }
 
                 val v = pos.b[idx]
-                if (v != 0 && idx != animTo && idx != fallSq) {
+                if (v != 0 && idx != animTo) {
                     drawPiece(canvas, v, x0, y0, sq)
                 }
 
@@ -502,16 +507,6 @@ class BoardView(ctx: Context) : View(ctx) {
                     }
                 }
             }
-        }
-
-        // Etapa 2: rei tombando / deitado (gira ate 90 graus; o pino sobe da base ate o centro da casa)
-        if (fallSq >= 0 && fallPiece != 0) {
-            val kx = sqX(fallSq, sq)
-            val ky = sqY(fallSq, sq)
-            canvas.save()
-            canvas.rotate(90f * fallT * fallT, kx + sq / 2f, ky + sq * (0.5f + 0.5f * (1f - fallT)))
-            drawPiece(canvas, fallPiece, kx, ky, sq)
-            canvas.restore()
         }
 
         // Etapa 1: a peca que esta deslizando, desenhada por cima de tudo
@@ -542,6 +537,12 @@ class BoardView(ctx: Context) : View(ctx) {
                 canvas.drawPath(shape, arrowPaint)
                 arrowPaint.style = Paint.Style.FILL
             }
+        }
+
+        // Etapa 6: fim de partida. Mate: simbolo de mate no rei de quem perdeu e coroa no de quem ganhou. Abandono: bandeira.
+        if (markKind != 0 && markLoser >= 0) {
+            desenharMarca(canvas, markLoser, if (markKind == 1) "sel_mate" else "sel_bandeira", sq)
+            if (markWinner >= 0) desenharMarca(canvas, markWinner, "sel_coroa", sq)
         }
 
         // Etapa 4: selo no canto de cima, a direita, da casa da peca que acabou de mover (some enquanto ela desliza)
@@ -724,6 +725,8 @@ object AvaliacaoLances {
     // Unico lance muito bom da posicao (recaptura obvia nao conta)
     private fun genial(i: Int, moves: List<Int>, positions: List<ChessPos>, a: GameStore.Analysis): Boolean {
         if (a.second.size <= i || a.score2.size <= i || a.score.size <= i || a.second[i].isEmpty()) return false
+        // Etapa 6: se quem joga ja esta perdido (pior que -1 peao), o unico lance que adia o mate nao e Genial
+        if (a.score[i] < -100) return false
         if (i > 0) {
             val casa = Chess.mTo(moves[i - 1])
             if (positions[i - 1].b[casa] != 0 && Chess.mTo(moves[i]) == casa) return false
@@ -2398,6 +2401,7 @@ class GameActivity : Activity() {
         gen++
         over = true
         board.locked = true
+        board.marcarAbandono(humanSide())
         Sounds.play(Sounds.END)
         resultText = "Você desistiu. Vitória das " + (if (humanWhite) "pretas" else "brancas") + "."
         resultKind = -1
