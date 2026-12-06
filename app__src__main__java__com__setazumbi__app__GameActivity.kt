@@ -2335,23 +2335,15 @@ class GameActivity : Activity() {
             holder.addView(card, LinearLayout.LayoutParams(cardW, wrap))
             d.setContentView(root)
 
-            // Etapa 10: robo jogando (robo_jogando.png em drawable-nodpi) no topo do quadro; sem a imagem, usa o emoji de antes
+            // Etapa 10: robo jogando (robo_jogando.png em drawable-nodpi) no lugar da bolinha, ao lado da frase; sem a imagem, usa o emoji de antes
             val bigId = resources.getIdentifier("robo_jogando", "drawable", packageName)
-            if (bigId != 0) {
-                val big = ImageView(this)
-                big.setImageResource(bigId)
-                big.scaleType = ImageView.ScaleType.FIT_CENTER
-                val bgp = LinearLayout.LayoutParams(match, dp(150))
-                bgp.topMargin = dp(20)
-                card.addView(big, bgp)
-            }
 
             // cabecalho: resultado, motivo e X
             val head = FrameLayout(this)
             val titleBox = LinearLayout(this)
             titleBox.orientation = LinearLayout.VERTICAL
             titleBox.gravity = Gravity.CENTER_HORIZONTAL
-            titleBox.setPadding(dp(44), if (bigId != 0) dp(8) else dp(26), dp(44), dp(18))
+            titleBox.setPadding(dp(44), dp(26), dp(44), dp(18))
             val title = txt(
                 if (resultKind > 0) "Você venceu!" else if (resultKind < 0) "Você perdeu" else "Empate",
                 30f, cream, false
@@ -2388,7 +2380,12 @@ class GameActivity : Activity() {
             val botRow = LinearLayout(this)
             botRow.orientation = LinearLayout.HORIZONTAL
             botRow.gravity = Gravity.CENTER_VERTICAL
-            if (bigId == 0) {
+            if (bigId != 0) {
+                val big = ImageView(this)
+                big.setImageResource(bigId)
+                big.scaleType = ImageView.ScaleType.FIT_CENTER
+                botRow.addView(big, LinearLayout.LayoutParams(dp(104), dp(112)))
+            } else {
                 val av = txt("\uD83E\uDD16", 28f, Color.WHITE, false)
                 av.gravity = Gravity.CENTER
                 val ab = GradientDrawable()
@@ -2400,13 +2397,12 @@ class GameActivity : Activity() {
             val fala = FalasRobo.fim(resultKind, resultReason)
             falar(fala) // o balao de cima do tabuleiro fica com a mesma frase
             val bubble = txt(fala, 15f, Color.parseColor("#EDEDED"), false)
-            bubble.gravity = Gravity.CENTER
             bubble.setPadding(dp(16), dp(12), dp(16), dp(12))
             val bb = pill(Color.parseColor("#1C1C1C"), 18)
             bb.setStroke(dp(1), Color.parseColor("#3C3C3C"))
             bubble.background = bb
             val bl = LinearLayout.LayoutParams(0, wrap, 1f)
-            bl.leftMargin = if (bigId != 0) 0 else dp(12)
+            bl.leftMargin = dp(10)
             botRow.addView(bubble, bl)
             body.addView(botRow, LinearLayout.LayoutParams(match, wrap))
 
